@@ -1,17 +1,18 @@
 #!/bin/bash
 # Step 3 (GPU): train meta, warm-started from step 2's saferl in the same
 # policy/<tag>/. Writes policy/<tag>/meta{,_best}.pth.
-# Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: warm-started meta runs (steps 3 and 10) measured at most 3:03 and 10.11 GB.
+# Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: warm-started meta runs (steps 3 and 10) measured at most 3:03 and 10.11 GB;
+# 4.5 h leaves room for a run that no longer plateaus on its own shield.
 #SBATCH --job-name=metarl-03-meta
 #SBATCH --gpus=h100:1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=12G
-#SBATCH --time=03:30:00
+#SBATCH --time=04:30:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh
 # Training stops itself here, inside the time limit, with its evaluation
 # (if any) still to run.
-export PLANT_TIME_BUDGET_H=3.3
+export PLANT_TIME_BUDGET_H=4.3
 workers 12
 banner
 kinetic_current || { echo "no current KineticNet: run step 1 first"; exit 1; }

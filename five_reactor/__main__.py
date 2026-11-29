@@ -18,7 +18,7 @@ import sys
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 import five_reactor  # noqa: F401  (selects the layout before metarl loads)
-import five_reactor.arms  # noqa: F401  (registers meta5, here and in workers)
+import five_reactor.arms  # noqa: F401  (registers meta5; workers via ARM_MODULES)
 
 MODES = ("calibrate", "train", "evaluate", "plot", "all")
 

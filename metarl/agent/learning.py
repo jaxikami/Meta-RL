@@ -383,8 +383,12 @@ class LearningMixin:
                                for c, m, s in self.aux_state_targets],
                     dim=-1)
 
+            w = self.aux_target_weights
+
             def aux_err(latent):
-                return F.mse_loss(self.aux(latent), aux_target)
+                if w is None:
+                    return F.mse_loss(self.aux(latent), aux_target)
+                return ((self.aux(latent) - aux_target) ** 2 * w).mean()
         aux_loss = torch.zeros((), device=device)
         f = self.aux_sample_frac
         if f < 1.0:

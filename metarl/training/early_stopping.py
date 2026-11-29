@@ -2,6 +2,7 @@
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import time
+from collections import deque
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
@@ -31,7 +32,8 @@ class EarlyStopper:
     def __init__(self, min_checks=12, patience=12, min_rel_delta=1e-3,
                  rel_floor=1.0, max_viol=2.0, max_worst_viol=8.0,
                  diverge_factor=5.0, diverge_viol_floor=10.0,
-                 diverge_rel_drop=0.5, diverge_patience=3, diverge_min_checks=6):
+                 diverge_rel_drop=0.5, diverge_patience=3, diverge_min_checks=6,
+                 reward_smooth=1):
         self.min_checks = min_checks
         self.patience = patience
         self.min_rel_delta = min_rel_delta
@@ -52,6 +54,11 @@ class EarlyStopper:
         self.plateau_count = 0
         self.diverge_count = 0
         self.n_checks = 0
+        # The divergence test reads the mean reward of the last
+        # ``reward_smooth`` checks, as selection reads the score. On one
+        # check, meta5 stopped at iter 550 against a single 1.25 peak (iter
+        # 400) while its held-out score held at 6.4-7.4e7, rewards 0.07-1.25.
+        self._recent_reward = deque(maxlen=max(1, int(reward_smooth)))
 
     def _tol(self, ref):
         return self.min_rel_delta * max(abs(ref), self.rel_floor)
@@ -65,6 +72,8 @@ class EarlyStopper:
                     extra_ok=True):
         """Record one check and decide whether to stop; returns (stop, reason)."""
         self.n_checks += 1
+        self._recent_reward.append(float(reward))
+        reward = float(np.mean(self._recent_reward))
         self.min_viol = min(self.min_viol, violations)
         feasible = (violations <= self.max_viol
                     and viol_worst <= self.max_worst_viol

@@ -7,13 +7,14 @@ state across episodes).
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
+import importlib
 import os
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.arms import ARMS, get_arm, _build_agent
+from metarl.training.arms import ARM_MODULES, ARMS, get_arm, _build_agent
 from metarl.training.tasks import make_arm_env
 from metarl.training.rollouts import (scenario_rollouts, branched_rollouts,
                                       collect_episode_record)
@@ -25,9 +26,12 @@ TRACE_FIELDS = ("act_traj", "probe_traj", "storage_traj")
 _WORKER_AGENTS = {}
 
 
-def _rollout_worker_init():
-    """Worker setup: one torch thread each, since the workers run in parallel."""
+def _rollout_worker_init(arm_modules=()):
+    """Worker setup: one torch thread each, since the workers run in parallel,
+    and the modules that register arms outside metarl (``ARM_MODULES``)."""
     torch.set_num_threads(1)
+    for name in arm_modules:
+        importlib.import_module(name)
 
 
 def _worker_agent(arm, weights):
@@ -80,7 +84,8 @@ class RolloutPool:
         os.environ["PLANT_DEVICE"] = "cpu"
         self._ex = ProcessPoolExecutor(
             max_workers=int(workers), mp_context=mp.get_context("spawn"),
-            initializer=_rollout_worker_init)
+            initializer=_rollout_worker_init,
+            initargs=(tuple(ARM_MODULES),))
 
     def _arm(self, arm):
         name = self.arm if arm is None else get_arm(arm).name

@@ -46,6 +46,7 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     META_BATCH, META_COLLECT_EPISODES_PER_ITER,
                                     META_ITERATIONS, META_KL_LAMBDA, MIN_BUFFER,
                                     N_TRAIN_TASKS, POLICY_DIR, SEED,
+                                    SCRATCH_MIN_ITERS,
                                     SELECT_SMOOTH_CHECKS, UPDATES_PER_ITER,
                                     WARMUP_EPISODES_PER_TASK)
 from metarl.training.early_stopping import EarlyStopper, time_budget_stop
@@ -58,9 +59,10 @@ from metarl.training.tasks import (make_arm_env, make_corner_tasks,
 from metarl.training.train import _Collector, _open_workers, _print_header
 from five_reactor.arms import SPEC
 from five_reactor.change import change_onset, change_schedule, sample_magnitude
-from five_reactor.config import (CHANGE_KIND, CHANGE_MEAN, CHANGE_TRAIN_SD,
-                                 EARLY_STOP_PATIENCE, HELDOUT_MAGNITUDES,
-                                 SELECT_MAX_VIOL, SELECT_MAX_WORST_VIOL)
+from five_reactor.config import (AUX_DRAW_WEIGHT, CHANGE_KIND, CHANGE_MEAN,
+                                 CHANGE_TRAIN_SD, EARLY_STOP_PATIENCE,
+                                 HELDOUT_MAGNITUDES, SELECT_MAX_VIOL,
+                                 SELECT_MAX_WORST_VIOL)
 
 # Update diagnostics logged every iteration (NaN when an update has none).
 UPDATE_STATS = ("critic_loss", "actor_loss", "kl", "aux_loss",
@@ -170,7 +172,8 @@ def _early_stopper():
         diverge_viol_floor=EARLY_STOP_DIVERGE_VIOL_FLOOR,
         diverge_rel_drop=EARLY_STOP_DIVERGE_REL_DROP,
         diverge_patience=EARLY_STOP_DIVERGE_PATIENCE,
-        diverge_min_checks=EARLY_STOP_DIVERGE_MIN_CHECKS)
+        diverge_min_checks=EARLY_STOP_DIVERGE_MIN_CHECKS,
+        reward_smooth=SELECT_SMOOTH_CHECKS)
 
 
 def _new_log():
@@ -198,6 +201,8 @@ def train(iterations=None):
     env = make_arm_env(spec)
     agent = _build_agent(env, spec, train_apn_if_missing=True)
     agent.enable_refiner(APN_REFINE_EVERY, APN_REFINE_EPISODES, seed=SEED)
+    if agent.aux is not None and AUX_DRAW_WEIGHT != 1.0:
+        agent.set_aux_target_weight(CTX_DOWNSTREAM, AUX_DRAW_WEIGHT)
     replay = MultiTaskReplayBuffer(env.stateDim, env.actionDim,
                                    priv_dim=agent.critic_privileged_dim)
     task_rng = np.random.default_rng(SEED + 2)
@@ -210,6 +215,9 @@ def train(iterations=None):
           f", m ~ N({CHANGE_MEAN}, {CHANGE_TRAIN_SD}) in training; held-out "
           f"m = {', '.join(f'{m:g}' for m in HELDOUT_MAGNITUDES)}; from "
           f"scratch, no gate")
+    if agent.aux_target_weights is not None:
+        print(f"  aux: the downstream-draw entry weighted {AUX_DRAW_WEIGHT:g} "
+              f"(the other entries 1)")
     log = _new_log()
     workers = _open_workers(spec)
     collector = _ChangeCollector(env, agent, replay, spec,
@@ -277,6 +285,10 @@ def train(iterations=None):
                 stop, reason = stopper.should_stop(
                     it, ho["reward"], ho["violations"], ho["viol_worst"],
                     ho_sel["score"])
+                # The parent study's floor for an arm trained from scratch.
+                if (stop and it < SCRATCH_MIN_ITERS
+                        and reason.startswith("plateaued")):
+                    stop = False
         if not stop:
             reason = time_budget_stop(t_start)
             stop = bool(reason)

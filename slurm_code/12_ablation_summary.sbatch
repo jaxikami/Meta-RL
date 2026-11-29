@@ -1,7 +1,7 @@
 #!/bin/bash
 # Step 12 (CPU, minutes): aggregate both ablation designs over seeds (paired deltas
 # against full) and draw their figures. Needs steps 10 and 11. Writes
-# results/log/ablation/summary.csv and results/plot/ablation/.
+# results/log/$ABL_TAG/summary.csv and results/plot/$ABL_TAG/.
 # Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 0:18 and 0.71 GB (one minute is Slurm's floor).
 #SBATCH --job-name=metarl-12-abl-summary
 #SBATCH --cpus-per-task=2

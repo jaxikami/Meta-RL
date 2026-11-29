@@ -35,6 +35,8 @@ Run ``python -m metarl <mode>`` from the repository root. Modes (default
                        the actor acts on?
     plot_curves        redraw the training curves from the logs
     plot_eval          redraw the evaluation figures from eval.json
+    report_eval        the corrected meta - saferl tests (per tier, Holm)
+                       from eval.json, added to eval_summary.json
     plot_trajectories  schedule (Gantt) and control charts of both arms on
                        one task per scenario [scenario ...]
     all              train saferl -> meta -> evaluate -> z_informativeness
@@ -97,6 +99,9 @@ def main(argv):
             with open(summary_path) as f:
                 tiers = json.load(f).get("tiers", {})
         plot_eval(results, tiers)
+    elif mode == "report_eval":
+        from metarl.training.evaluate import report_eval
+        report_eval()
     elif mode == "plot_trajectories":
         from metarl.training.trajectories import plot_trajectories
         plot_trajectories(argv[2:] or None)
@@ -108,7 +113,7 @@ def main(argv):
     else:
         print(f"unknown mode {mode!r}; expected one of "
               f"{', '.join(sorted(known))}, train_apn, evaluate, "
-              f"z_informativeness, plot_curves, plot_eval, "
+              f"z_informativeness, plot_curves, plot_eval, report_eval, "
               f"plot_trajectories, all")
         return 2
     return 0

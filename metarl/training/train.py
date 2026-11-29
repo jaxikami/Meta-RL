@@ -54,8 +54,10 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     GATE_SHARPNESS, HOLD_PENALTY_WEIGHT,
                                     HOLD_MARGIN, HOLD_GATE_TARGET,
                                     FINETUNE_FROM, COLLECT_IN_WORKERS,
-                                    SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS)
-from metarl.training.arms import arm_paths, get_arm, _build_agent
+                                    SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS,
+                                    EVAL_SHARED_SHIELD, SCRATCH_MIN_ITERS)
+from metarl.training.arms import (arm_paths, get_arm, _build_agent,
+                                  install_shared_shield)
 from metarl.training.early_stopping import EarlyStopper, time_budget_stop
 from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool,
                                    corner_risk, make_corner_tasks,
@@ -330,6 +332,25 @@ def _warm_start(spec, agent, n_collect):
     return src, actor_warmup
 
 
+def _training_shield(spec, agent):
+    """Hold the evaluation's shared shield fixed, or refine the arm's own.
+
+    An arm evaluated through ``EVAL_SHARED_SHIELD``'s KineticNet trains and
+    is selected through it too. In the Rorqual run meta refined its own copy
+    for 1,620 iterations: at its selected check the gate was shut (0.02) on
+    the undisturbed tasks, so saferl's actor acted, yet it scored 1.25
+    violations and 7.19e7 on-spec ethanol there against saferl's 2.94 and
+    7.09e7. Selection, early stopping and the no-regression gate were ranking
+    the refined shield, which the evaluation then swapped out.
+    """
+    path = install_shared_shield(agent, spec)
+    if path is None:
+        agent.enable_refiner(APN_REFINE_EVERY, APN_REFINE_EPISODES, seed=SEED)
+        return
+    print(f"  shield: {EVAL_SHARED_SHIELD}'s KineticNet from {path}, held "
+          f"fixed (the evaluation's shared shield)")
+
+
 def _noregress_reference(spec, env, src, heldout):
     """The warm-start source's held-out score, as it runs, for no-regression."""
     src_spec = get_arm(spec.warm_start)
@@ -414,7 +435,8 @@ def _early_stopper():
         diverge_viol_floor=EARLY_STOP_DIVERGE_VIOL_FLOOR,
         diverge_rel_drop=EARLY_STOP_DIVERGE_REL_DROP,
         diverge_patience=EARLY_STOP_DIVERGE_PATIENCE,
-        diverge_min_checks=EARLY_STOP_DIVERGE_MIN_CHECKS)
+        diverge_min_checks=EARLY_STOP_DIVERGE_MIN_CHECKS,
+        reward_smooth=SELECT_SMOOTH_CHECKS)
 
 
 def _log_heldout(log, ho, it):
@@ -465,7 +487,6 @@ def _train(arm):
     seed_everything(SEED)
     env = make_arm_env(spec)
     agent = _build_agent(env, spec, train_apn_if_missing=True)
-    agent.enable_refiner(APN_REFINE_EVERY, APN_REFINE_EPISODES, seed=SEED)
     replay = MultiTaskReplayBuffer(env.stateDim, env.actionDim,
                                    priv_dim=agent.critic_privileged_dim)
     rng = np.random.default_rng(SEED + 1)
@@ -492,6 +513,7 @@ def _train(arm):
 
     _print_header(spec, env, agent, len(pool), n_collect)
     src, actor_warmup = _warm_start(spec, agent, n_collect)
+    _training_shield(spec, agent)
     no_regress = bool(spec.warm_start)
     ref_score = (_noregress_reference(spec, env, src, heldout) if no_regress
                  else None)
@@ -511,7 +533,7 @@ def _train(arm):
     # read their mean (SELECT_SMOOTH_CHECKS).
     recent = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
     min_stop_it = (actor_warmup + META_MIN_ACTOR_ITERS if spec.warm_start
-                   else 0)
+                   else SCRATCH_MIN_ITERS)
     regress = []
     loaded_misses = None
     reward_hist, viol_hist = [], []

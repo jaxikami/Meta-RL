@@ -152,6 +152,39 @@ def _paired_delta(a, b, ref=None):
             "paired": True, "rel": rel, "negligible": negligible}
 
 
+def sign_flip_p(d, n_perm=20000, seed=0):
+    """Two-sided p-value of a paired mean difference by random sign flips.
+
+    Under the null of no difference each paired gap is as likely negative as
+    positive; no normality is assumed. The floor is 1 / (n_perm + 1).
+
+    Args:
+        d: Paired differences.
+        n_perm: Random sign patterns drawn.
+        seed: Fixed, so a rerun on the same rows gives the same p.
+    """
+    d = np.asarray(d, dtype=float)
+    d = d[np.isfinite(d)]
+    if d.size < 2 or not np.any(d):
+        return 1.0
+    obs = abs(d.mean())
+    signs = np.random.default_rng(seed).choice((-1.0, 1.0),
+                                                size=(int(n_perm), d.size))
+    hits = int(np.count_nonzero(np.abs(signs @ d) / d.size >= obs - 1e-12))
+    return (hits + 1) / (int(n_perm) + 1)
+
+
+def holm(pvalues):
+    """Holm-Bonferroni adjusted p-values (family-wise error), in input order."""
+    p = np.asarray(pvalues, dtype=float)
+    adj = np.empty_like(p)
+    running = 0.0
+    for rank, i in enumerate(np.argsort(p)):
+        running = max(running, (p.size - rank) * p[i])
+        adj[i] = min(1.0, running)
+    return adj.tolist()
+
+
 def _verdict_sign(d):
     """+1 / -1 for a significant, non-negligible gap in that direction, else 0."""
     if not d["significant"] or d["negligible"] or not np.isfinite(d["mean"]):

@@ -455,6 +455,16 @@ META_ENCODER_LR = 5e-4
 
 # ─── Warm start, anchor and adaptation gate (the lean study's) ───────────────
 META_ACTOR_WARMUP_ITERS = 300
+# An arm trained from scratch (saferl, the from-scratch ablation, meta5) does
+# not stop on a plateau before this many iterations: the floor a warm-started
+# arm gets for its own run (warm-up + META_MIN_ACTOR_ITERS). In the Rorqual
+# runout run saferl plateaued at 810 (selected at 310) while meta trained
+# 1,620 more on top of it, and the ablation's saferl fine-tuned on the nominal
+# plant for ~2,300 more beat both by 7-9% (on its own refined shield). Best-
+# checkpoint selection still picks the arm's best smoothed check, so the
+# longer run cannot lower its score. A divergence still stops it.
+SCRATCH_MIN_ITERS = int(os.environ.get(
+    "PLANT_SCRATCH_MIN_ITERS", META_ACTOR_WARMUP_ITERS + META_MIN_ACTOR_ITERS))
 HELDOUT_WARMUP_EVAL_EVERY = 50
 META_ANCHOR_WEIGHT = 5.0
 META_ANCHOR_FAULT_FRAC = 0.1

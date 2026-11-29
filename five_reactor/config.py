@@ -42,6 +42,15 @@ CHANGE_STRUCT_OFFSET = 0.30
 SUPPORT_SD = 2.0
 
 # ─── Training and selection ───────────────────────────────────────────────────
+# Weight of the downstream-draw entry in the aux regression of the task
+# descriptor (every other entry 1). Unweighted, it is one of 31 targets, and
+# within training its spread after the change is (0.08 / 0.20)^2 = 0.16 in
+# standardised units: knowing m was worth ~0.5% of the aux loss over knowing
+# only that the change had acted. The Rorqual run's decoded-draw error stayed
+# at 0.09-0.10 on the held-out m = 1.15 / 1.30 / 1.45, which a constant 1.30
+# scores (0.10). 30 makes that spread count about as much as all the other
+# entries together. A first guess, not tuned.
+AUX_DRAW_WEIGHT = float(os.environ.get("PLANT_FIVE_AUX_DRAW_WEIGHT", 30.0))
 # Held-out magnitudes, inside the training distribution (mean, +-1.9 SD), so
 # selection never sees the evaluation's tails.
 HELDOUT_MAGNITUDES = (1.15, 1.30, 1.45)

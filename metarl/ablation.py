@@ -135,7 +135,8 @@ from metarl.training.config import (SEED, LOG_DIR, EVAL_EPISODES,
                                     CONSTRAINT_NAMES, DEPTH_CONSTRAINTS,
                                     META_ACTOR_WARMUP_ITERS)
 from metarl.training.arms import (ARMS, ArmSpec, get_arm, arm_paths,
-                                  _build_agent, _load_preferring_best)
+                                  _build_agent, _load_preferring_best,
+                                  install_shared_shield)
 from metarl.training.logs import _json_default
 from metarl.training.metrics import _paired_delta, _verdict_sign
 from metarl.ablation_plots import CURVE_KEYS, plot_curves, plot_final
@@ -332,6 +333,12 @@ def evaluate_run(spec, n_episodes):
     agent = _build_agent(env, spec)
     final_path, best_path = arm_paths(spec)
     _load_preferring_best(agent, best_path, final_path, spec.name, strict=True)
+    # The seed's saferl shield for every variant, as ``evaluate`` shares it
+    # between the arms: with each run's own refined KineticNet, a variant's
+    # delta would mix its actor with its shield.
+    shared = install_shared_shield(agent, spec)
+    if shared is not None:
+        print(f"[shield] {spec.name} runs the KineticNet of {shared}")
     scenarios = ablation_scenarios(*eval_task_pools(n_episodes),
                                    env.max_steps // 2, env.max_steps)
     print(f"[eval] {spec.name}: {len(scenarios)} scenarios ...", flush=True)

@@ -34,7 +34,8 @@ from metarl.training.workers import RolloutPool
 from metarl.training.metrics import (latent_separability, gate_opening,
                                      gate_opening_in_stage, _finite_mean,
                                      _paired_delta, _verdict_sign, _fmt_delta,
-                                     _fmt_delta_sci)
+                                     _fmt_delta_sci, _t95, holm,
+                                     sign_flip_p)
 from metarl.training.logs import _json_default
 from metarl.training.plots import (plot_eval, plot_training_curves,
                                    scenario_probe)
@@ -462,6 +463,7 @@ def evaluate():
     summary["shared_shield"] = EVAL_SHARED_SHIELD
     summary["tiers"] = _tier_summary(
         results, summary, {n: sc["tier"] for n, sc in scenarios.items()})
+    summary["corrected"] = _corrected_summary(results, summary["tiers"])
     _print_eval(results, summary)
     os.makedirs(LOG_DIR, exist_ok=True)
     with open(os.path.join(LOG_DIR, "eval.json"), "w") as f:
@@ -672,6 +674,125 @@ def _tier_summary(results, summary, tiers, arm_a="meta", arm_b="saferl"):
     return out
 
 
+# The two per-episode metrics the manuscript reports (Pi and B), and the side
+# on which a difference favours meta.
+CORRECTED_METRICS = (("score_per_ep", "Pi", +1), ("burden_per_ep", "B", -1))
+
+
+def _gap(d, ref):
+    """Mean of paired gaps ``d``, its 95% t half-width, sign-flip p, and the
+    mean relative to ``ref``."""
+    d = np.asarray(d, dtype=float)
+    hw = (_t95(d.size - 1) * float(np.std(d, ddof=1)) / np.sqrt(d.size)
+          if d.size > 1 else float("nan"))
+    return {"mean": float(d.mean()), "ci95": float(hw), "n": int(d.size),
+            "p": sign_flip_p(d),
+            "rel": float(d.mean() / ref) if ref else float("nan"),
+            "rel_ci95": float(hw / abs(ref)) if ref else float("nan")}
+
+
+def _corrected_summary(results, tiers, arm_a="meta", arm_b="saferl"):
+    """meta - saferl on Pi and B with the multiplicity of the protocol counted.
+
+    The per-scenario verdicts (``_paired_delta``) are uncorrected 95%
+    intervals over 21 scenarios and two metrics, so about two of 42 come out
+    "SIG" by chance alone. Here, for the same paired rows:
+
+    * per tier (the primary family): each task's gap is averaged over the
+      tier's scenarios, so one test per tier over the tasks, with Holm
+      across the tiers; "all" pools every scenario the same way (one test).
+    * per scenario: Holm across the scenarios, per metric.
+
+    p-values are paired sign-flip permutation tests (``sign_flip_p``).
+    Nothing here selects scenarios or tasks: it re-reads the protocol's rows.
+
+    Returns:
+        Dict with "tiers", "all" and "scenarios", each metric holding the
+        mean gap, 95% half-width, relative gap, p and (but "all") Holm's p;
+        {} without both arms.
+    """
+    names = [n for n in results if arm_a in results[n] and arm_b in results[n]]
+    if not names:
+        return {}
+
+    def gaps(n, key):
+        a = np.asarray(results[n][arm_a][key], dtype=float)
+        b = np.asarray(results[n][arm_b][key], dtype=float)
+        return a - b, float(np.mean(b))
+
+    def pooled(group, key):
+        rows = [gaps(n, key) for n in group]
+        if len({d.size for d, _ in rows}) != 1:
+            return None
+        return _gap(np.mean([d for d, _ in rows], axis=0),
+                    float(np.mean([r for _, r in rows])))
+
+    out = {"tiers": {}, "scenarios": {}, "all": {}}
+    for key, lab, _ in CORRECTED_METRICS:
+        tier_gaps = {t: pooled([n for n in v["scenarios"] if n in names], key)
+                     for t, v in tiers.items()}
+        tier_gaps = {t: g for t, g in tier_gaps.items() if g is not None}
+        for t, q in zip(tier_gaps, holm([g["p"] for g in tier_gaps.values()])):
+            out["tiers"].setdefault(t, {})[lab] = dict(tier_gaps[t], holm=q)
+        out["all"][lab] = pooled(names, key)
+        scen = {n: _gap(*gaps(n, key)) for n in names}
+        for n, q in zip(scen, holm([g["p"] for g in scen.values()])):
+            out["scenarios"].setdefault(n, {})[lab] = dict(scen[n], holm=q)
+    return out
+
+
+def _print_corrected(corr, alpha=0.05):
+    """The corrected tests: every tier, then the scenarios that survive Holm."""
+    if not corr:
+        return
+    sides = {lab: side for _, lab, side in CORRECTED_METRICS}
+
+    def fmt(g, lab):
+        if g is None:
+            return "n/a"
+        val = (f"{g['rel'] * 100:+6.2f}% +-{g['rel_ci95'] * 100:4.2f}"
+               if lab == "Pi" else f"{g['mean']:+7.3f} +-{g['ci95']:.3f}")
+        q = g.get("holm", g["p"])
+        who = ("" if q >= alpha else
+               " meta" if np.sign(g["mean"]) == sides[lab] else " saferl")
+        return f"{val} p={g['p']:.2g} adj={q:.2g}{who}"
+
+    print("\nCORRECTED (meta - saferl; paired sign-flip p, Holm-adjusted; "
+          "a name marks the side favoured at adj < 0.05)")
+    print("  per tier, each task's gap averaged over the tier's scenarios "
+          "(Holm across tiers):")
+    for t, g in corr["tiers"].items():
+        print(f"    {t:<4} Pi {fmt(g.get('Pi'), 'Pi'):<44} B {fmt(g.get('B'), 'B')}")
+    a = corr["all"]
+    print(f"    all  Pi {fmt(a.get('Pi'), 'Pi'):<44} B {fmt(a.get('B'), 'B')}"
+          f"   (one pooled test)")
+    kept = [(n, g) for n, g in corr["scenarios"].items()
+            if any(g[lab]["holm"] < alpha for lab in sides)]
+    print(f"  scenarios surviving Holm across {len(corr['scenarios'])}: "
+          + ("none" if not kept else ""))
+    for n, g in kept:
+        print(f"    {n:<26} Pi {fmt(g['Pi'], 'Pi'):<44} B {fmt(g['B'], 'B')}")
+
+
+def report_eval():
+    """The corrected tests from a finished evaluation's files, no rollouts.
+
+    Reads ``eval.json`` and the tiers of ``eval_summary.json``, prints
+    ``_print_corrected`` and writes its numbers into the summary.
+    """
+    res_path = os.path.join(LOG_DIR, "eval.json")
+    sum_path = os.path.join(LOG_DIR, "eval_summary.json")
+    with open(res_path) as f:
+        results = json.load(f)
+    with open(sum_path) as f:
+        summary = json.load(f)
+    summary["corrected"] = _corrected_summary(results, summary.get("tiers", {}))
+    _print_corrected(summary["corrected"])
+    with open(sum_path, "w") as f:
+        json.dump(summary, f, indent=2, default=_json_default)
+    print(f"\nwrote the corrected tests into {sum_path}")
+
+
 def _print_tiers(tiers):
     """One line per tier: meta's pooled gaps and its significant wins."""
     if not tiers:
@@ -735,5 +856,6 @@ def _print_eval(results, summary):
                   f"eth {_fmt_delta_sci(v['d_eth']):<26}"
                   f"Pi {_fmt_delta_sci(v['d_score'])}")
     _print_tiers(summary.get("tiers", {}))
+    _print_corrected(summary.get("corrected", {}))
     print(f"\nfull per-scenario tables: eval.json  |  figures: {PLOT_DIR}  |  "
           f"redraw figures only: python -m metarl plot_eval")

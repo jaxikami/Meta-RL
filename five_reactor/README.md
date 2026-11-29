@@ -132,6 +132,10 @@ gate or no-regression selection.
 - **Selection gate:** `SELECT_MAX_VIOL = 5` and `SELECT_MAX_WORST_VIOL = 20`,
   the parent's 3 / 12 scaled by 5/3. These are first guesses.
 - **Logged with the score:** the aux head's decoded draw error (`m_mae`).
+- **The draw's aux weight:** the downstream-draw entry of the aux target is
+  weighted `AUX_DRAW_WEIGHT = 30` (the other entries 1). Unweighted, the
+  first Rorqual run's `m_mae` stayed at the 0.10 a constant 1.30 scores, so z
+  told the policy that the change had acted but not how large it was.
 
 ## Evaluation (`python -m five_reactor evaluate`)
 

@@ -257,6 +257,9 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
             self.aux = AuxHead(self._z_dim, TASK_CONTEXT_DIM
                                + len(self.aux_state_targets),
                                hidden=head_hidden, mode="task").to(device)
+        # Per-entry weights of the "task" regression (None: all 1); see
+        # ``set_aux_target_weight``.
+        self.aux_target_weights = None
 
         # Fault-kind classifier on z: logits over "no fault" and every kind.
         self.fault_cls_weight = float(fault_cls_weight) if use_context else 0.0
@@ -412,6 +415,25 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                     self._history_inputs(self._base_r).values()))
             self._share_check = False
 
+    def set_aux_target_weight(self, index, weight):
+        """Weight one entry of the "task" aux regression (the rest stay 1).
+
+        Args:
+            index: Entry of the aux target (descriptor, then state targets).
+            weight: Its weight in the mean squared error.
+
+        Raises:
+            ValueError: Without a "task" aux head, or for an index past it.
+        """
+        if self.aux is None or self.aux_mode != "task":
+            raise ValueError("aux target weights need aux_mode='task'")
+        width = self.aux.net[-1].out_features
+        if not 0 <= int(index) < width:
+            raise ValueError(f"aux target index {index} outside 0..{width - 1}")
+        if self.aux_target_weights is None:
+            self.aux_target_weights = torch.ones(width, device=device)
+        self.aux_target_weights[int(index)] = float(weight)
+
     def rollout_weights(self):
         """Everything a rollout needs, as picklable arrays (worker processes)."""
         to_np = lambda m: {k: v.detach().cpu().numpy()          # noqa: E731
@@ -429,6 +451,10 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
             # The shield as refined so far: a worker's is built from disk.
             "apn_kinetic": (None if self.kinetic is None
                             else to_np(self.kinetic)),
+            # Not needed to act, but a worker that decodes z with it (the
+            # five-reactor evaluation's decoded draw) would otherwise read its
+            # untrained head, which decoded every draw as ~1.0.
+            "aux": None if self.aux is None else to_np(self.aux),
         }
 
     def load_rollout_weights(self, weights):
@@ -456,4 +482,6 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                 float(v) for v in weights["ret_rms"])
         if weights.get("apn_kinetic") is not None and self.kinetic is not None:
             self.install_kinetic(as_t(weights["apn_kinetic"]))
+        if weights.get("aux") is not None and self.aux is not None:
+            self.aux.load_state_dict(as_t(weights["aux"]))
         self._mark_rollout_stale()

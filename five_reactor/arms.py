@@ -1,14 +1,17 @@
 """The sub-study's one arm, registered in ``metarl``'s ``ARMS``.
 
-Registered at import, here and in every worker process (which re-imports the
-``five_reactor`` entry point when it spawns), so ``get_arm`` resolves it
-there too.
+Registered at import. The module also lists itself in ``ARM_MODULES``, which
+every rollout worker imports at start-up, so ``get_arm`` resolves it there
+too (a spawned worker does not re-import ``five_reactor.__main__``).
 """
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 import five_reactor  # noqa: F401  (selects the layout before metarl loads)
-from metarl.training.arms import ARMS, ArmSpec
+from metarl.training.arms import ARM_MODULES, ARMS, ArmSpec
 from five_reactor.config import ARM
+
+if __name__ not in ARM_MODULES:
+    ARM_MODULES.append(__name__)
 
 # meta's switches less the warm start: there is no saferl here, so no anchor,
 # L2-SP decay, adaptation gate or no-regression selection either.

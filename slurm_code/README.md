@@ -1,5 +1,15 @@
 # Every run behind the manuscript, on Rorqual
 
+**The `fair` rerun (after 2026-11-29).** The `runout` run exposed code faults
+that changed what it measured: meta trained and was selected on its own
+refined shield (the evaluation swaps in saferl's), the five-reactor workers
+never ran, its decoded draw was read from an untrained head, its latent was
+given no reason to encode the draw, divergence stopping read one noisy
+check, and saferl could stop at 810 iterations while meta trained 1,620 more.
+Every agent is retrained. The outputs go to the new tags `fair` and
+`ablation_fair`, so the `runout` and `ablation` outputs stay for comparison
+and the ablation does not skip runs on their old records.
+
 The APN gained a learned storage run-out head, so every trained agent is
 stale. Step 1 starts by deleting everything trained before it
 (`remove_stale.py`):
@@ -25,12 +35,12 @@ These jobs produce every result the manuscript reports:
 | manuscript | steps | output |
 |---|---|---|
 | APN heads, accuracy and certificates (architecture, Table of heads) | 1 | step 1's log in `slurm_logs/`, `am_plot/am_validation.png` |
-| Case study 1: CERL vs meta-RL on T1a, T1b, T2, T3 | 2, 3, 4 | `results/log/runout/eval_summary.json`, `results/plot/runout/` |
-| Case study 1: detection (gate, decoded parameters, latent z) | 5 | `results/log/runout/z_informativeness.json` |
-| Case study 1: schedule (Gantt) and control charts of both agents on one task per scenario | 13 | `results/plot/runout/trajectories_{median,best}/` |
-| Case study 2: choice of the structural error ΔC (scripted recipes) | 6 | `five_reactor/results/log/runout/calibration.json` |
+| Case study 1: CERL vs meta-RL on T1a, T1b, T2, T3 | 2, 3, 4 | `results/log/fair/eval_summary.json` (its `corrected` tests), `results/plot/fair/` |
+| Case study 1: detection (gate, decoded parameters, latent z) | 5 | `results/log/fair/z_informativeness.json` |
+| Case study 1: schedule (Gantt) and control charts of both agents on one task per scenario | 13 | `results/plot/fair/trajectories_{median,best}/` |
+| Case study 2: choice of the structural error ΔC (scripted recipes) | 6 | `five_reactor/results/log/fair/calibration.json` |
 | Case study 2: adaptive vs frozen z, both test cases | 7, 8 | `five_reactor/results/` |
-| Component ablation: z x multi-task factorial (the introduction's TODO) | 9, 10, 12 | `results/log/ablation/summary.csv`, `results/plot/ablation/` |
+| Component ablation: z x multi-task factorial (the introduction's TODO) | 9, 10, 12 | `results/log/ablation_fair/summary.csv`, `results/plot/ablation_fair/` |
 | Layer ablation: meta without the Lagrangian, the stage mask, the APN or the warm start (contribution 1) | 9, 11, 12 | the same summary, rows `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` |
 
 Both ablation designs run over seeds 0–2 and share each seed's `saferl` and
@@ -43,7 +53,7 @@ Each job's time and memory come from what it used on Rorqual (November 2026,
 `sacct`): the largest run of its kind, so steps 2 and 9 share saferl's
 numbers and steps 3, 10 and 11 meta's, rounded to 0.5 GB and (for jobs over
 an hour) 0.5 h. That leaves 9–23% headroom; the 1 GB floor gives the two
-smallest jobs more. Every job stays under 5.5 h and 12 GB. Training jobs get one H100 but cap their GPU
+smallest jobs more. Every job stays under 9 h and 14 GB. Training jobs get one H100 but cap their GPU
 memory at 14 GiB (15.0 GB) with `PLANT_GPU_MEM_GB`; training measured
 ~1.6 GB. Training has no resume, so each training job sets
 `PLANT_TIME_BUDGET_H` just under its time limit: a run that has not stopped
@@ -102,16 +112,16 @@ create the folder (a job without it fails with no log).
 |---|---|---|---|---|
 | 0 | `00_setup_env.sh` | builds `~/venvs/metarl` (login node) | — | — |
 | 1 | `01_kineticnet_validate_smoke.sbatch` | stale outputs deleted (`remove_stale.py`), KineticNet check (retrained only if missing or stale), `metarl.apn.validate`, both smoke tests | 0 | 16 CPU, 2.5 GB, 15 min |
-| 2 | `02_train_saferl.sbatch` | `python -m metarl train_saferl` | 1 | H100, 16 CPU, 10 GB, 1.5 h |
-| 3 | `03_train_meta.sbatch` | `python -m metarl train_meta` (warm start from step 2) | 2 | H100, 16 CPU, 12 GB, 3.5 h |
+| 2 | `02_train_saferl.sbatch` | `python -m metarl train_saferl` | 1 | H100, 16 CPU, 10 GB, 3 h |
+| 3 | `03_train_meta.sbatch` | `python -m metarl train_meta` (warm start from step 2) | 2 | H100, 16 CPU, 12 GB, 4.5 h |
 | 4 | `04_evaluate.sbatch` | `python -m metarl evaluate` | 3 | 16 CPU, 11 GB, 6 min |
 | 5 | `05_z_informativeness.sbatch` | `python -m metarl z_informativeness` | 3 | 16 CPU, 1 GB, 11 min |
 | 6 | `06_five_reactor_calibrate.sbatch` | `python -m five_reactor calibrate` | 1 | 16 CPU, 1 GB, 2 min |
-| 7 | `07_five_reactor_train.sbatch` | `python -m five_reactor train` | 1 | H100, 16 CPU, 6 GB, 5.5 h |
+| 7 | `07_five_reactor_train.sbatch` | `python -m five_reactor train` | 1 | H100, 16 CPU, 14 GB, 9 h |
 | 8 | `08_five_reactor_evaluate.sbatch` | `python -m five_reactor evaluate`, then `plot` | 7 | 16 CPU, 9.5 GB, 5 min |
-| 9 | `09_ablation_saferl.sbatch` | array 0–2: each seed's saferl (trained, evaluated) | 1 | H100, 16 CPU, 10 GB, 1.5 h each |
-| 10 | `10_ablation_factorial.sbatch` | array 0–11: `full`, `no_z`, `no_multitask`, `no_z_multitask` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 3.5 h each |
-| 11 | `11_ablation_layers.sbatch` | array 0–11: `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 3.5 h each |
+| 9 | `09_ablation_saferl.sbatch` | array 0–2: each seed's saferl (trained, evaluated) | 1 | H100, 16 CPU, 10 GB, 3 h each |
+| 10 | `10_ablation_factorial.sbatch` | array 0–11: `full`, `no_z`, `no_multitask`, `no_z_multitask` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 4.5 h each |
+| 11 | `11_ablation_layers.sbatch` | array 0–11: `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 4.5 h each |
 | 12 | `12_ablation_summary.sbatch` | `python -m metarl.ablation --summarize-only` (both designs) | 10, 11 | 2 CPU, 1 GB, 1 min |
 | 13 | `13_trajectories.sbatch` | `python -m metarl plot_trajectories`, median and best task | 4 | 4 CPU, 1.5 GB, 1 min |
 
@@ -152,13 +162,13 @@ The whole run took about 60 GPU-hours (36 jobs), most of it the ablation's
 
 ## 4. Copy the results back
 
-Outputs carry the run tag `runout` (set `PLANT_RUN_TAG` before submitting to
-change it) and `ablation`:
+Outputs carry the run tag `fair` (set `PLANT_RUN_TAG` before submitting to
+change it) and `ablation_fair` (`ABL_TAG`):
 
-- `policy/runout/` and `policy/ablation/seed*/`: checkpoints.
-- `results/log/{runout,ablation}/` and `results/plot/{runout,ablation}/`: logs,
+- `policy/fair/` and `policy/ablation_fair/seed*/`: checkpoints.
+- `results/log/{fair,ablation_fair}/` and `results/plot/{fair,ablation_fair}/`: logs,
   evaluations and figures.
-- `five_reactor/policy/runout/` and `five_reactor/results/`: the five-reactor
+- `five_reactor/policy/fair/` and `five_reactor/results/`: the five-reactor
   study.
 - `am_plot/am_validation.png`: the APN validation figure.
 - `slurm_logs/`: the job logs (step 1's holds the APN validation numbers).

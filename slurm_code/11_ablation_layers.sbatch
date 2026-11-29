@@ -11,13 +11,13 @@
 #SBATCH --gpus=h100:1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=12G
-#SBATCH --time=03:30:00
+#SBATCH --time=04:30:00
 #SBATCH --output=slurm_logs/%x-%A_%a.out
 source slurm_code/env.sh
 source slurm_code/ablation.sh
 # Training stops itself here, inside the time limit, with its evaluation
 # (if any) still to run.
-export PLANT_TIME_BUDGET_H=3.25
+export PLANT_TIME_BUDGET_H=4.25
 workers 12
 banner
 kinetic_current || { echo "no current KineticNet: run step 1 first"; exit 1; }

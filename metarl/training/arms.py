@@ -28,7 +28,8 @@ from metarl.training.config import (APN_DATA_WORKERS, APN_PENALTY_WEIGHT,
                                     META_EXPLORE_NOISE_BETA,
                                     META_TRAIN_GATE_OPEN, META_FAULT_CLS_WEIGHT,
                                     META_ENCODER_UPDATE_EVERY,
-                                    META_CRITIC_DETACH_Z, EVAL_CHECKPOINT)
+                                    META_CRITIC_DETACH_Z, EVAL_CHECKPOINT,
+                                    EVAL_SHARED_SHIELD)
 
 
 class ArmSpec:
@@ -96,6 +97,13 @@ ARMS = {
 }
 
 ARM_ORDER = ("saferl", "meta")
+
+# Modules outside metarl that add to ARMS when imported. Rollout workers
+# import them at start-up: a spawned worker does not re-import a package's
+# ``__main__`` (``python -m five_reactor``), so without this an arm registered
+# there is missing in every worker (the Rorqual meta5 run collected and checked
+# in-process after KeyError('meta5')).
+ARM_MODULES = []
 
 CONTRASTS = (
     ("ADAPT", "meta", "saferl",
@@ -240,3 +248,35 @@ def _load_preferring_best(agent, best_path, final_path, label, strict=False):
     if strict:
         raise SystemExit(msg)
     print(msg + " -- using random weights")
+
+
+def install_shared_shield(agent, spec):
+    """Give ``agent`` the ``EVAL_SHARED_SHIELD`` arm's KineticNet from disk.
+
+    The checkpoint is the one the evaluation loads for that arm
+    (``EVAL_CHECKPOINT``), so an arm trained, selected and evaluated through
+    this shield sees one shield throughout.
+
+    Returns:
+        The checkpoint path, or None when nothing is shared: no shared
+        shield, ``spec`` is its source, or the agent has no KineticNet.
+
+    Raises:
+        SystemExit: If the source arm has no checkpoint with a KineticNet.
+    """
+    src = EVAL_SHARED_SHIELD
+    if src is None or spec.name == src or agent.kinetic is None:
+        return None
+    final_path, best_path = arm_paths(src)
+    order = ((best_path, final_path) if EVAL_CHECKPOINT == "best"
+             else (final_path, best_path))
+    path = next((p for p in order if os.path.exists(p)), None)
+    if path is None:
+        raise SystemExit(f"[{spec.label}] the shared shield (EVAL_SHARED_SHIELD"
+                         f"={src!r}) needs a trained {src} checkpoint "
+                         f"({best_path} or {final_path}); train {src} first")
+    ckpt = agent._torch_load_safe(path)
+    if "apn_kinetic" not in ckpt:
+        raise SystemExit(f"[{spec.label}] {path} holds no KineticNet to share")
+    agent.install_kinetic(ckpt["apn_kinetic"])
+    return path

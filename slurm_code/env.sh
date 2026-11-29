@@ -19,9 +19,9 @@ export PLANT_RUN_TAG="${PLANT_RUN_TAG:-runout}"
 # GPU memory cap for the process, in GiB: 14 GiB = 15.0 GB. Training measured
 # ~1.6 GB, so the cap only turns a runaway into an error.
 export PLANT_GPU_MEM_GB=14
-# Training stops itself after this many hours, saving its checkpoints and log
-# as on an early stop, inside the jobs' 9 h 30 min Slurm limit.
-export PLANT_TIME_BUDGET_H=8.75
+# Each training job sets PLANT_TIME_BUDGET_H just under its own time limit:
+# training then stops itself, saving its checkpoints and log as on an early
+# stop, before Slurm would kill it.
 
 # The process tree measured ~7 GB with 8 workers: ~0.65 GB per worker, plus
 # the main process, plus up to ~1.9 GB of replay once the buffer is full.

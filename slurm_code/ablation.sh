@@ -13,10 +13,9 @@ LAYER_CONFIGS=(no_lagrangian no_mask no_apn no_warmstart)
 SEEDS=(0 1 2)
 ABL_TAG=ablation
 
-# Every run trains and then evaluates in the same job: 46 scenarios x 100
-# tasks in the worker pool, 38-60 s per task on one desktop core, so minutes
-# on 12 workers. Training gets 8.5 h to leave room for it inside 9.75 h.
-export PLANT_TIME_BUDGET_H=8.5
+# Every run trains and then evaluates in the same job (46 scenarios x 100
+# tasks in the worker pool, a few minutes): steps 9-11 set their training
+# budget below their time limit to leave room for it.
 
 # Array task i of a design: config CONFIGS[i / 3] with seed SEEDS[i % 3].
 # Sets $config and $seed. Usage: pick_run FACTORIAL_CONFIGS

@@ -2,10 +2,11 @@
 # Step 12 (CPU, minutes): aggregate both ablation designs over seeds (paired deltas
 # against full) and draw their figures. Needs steps 10 and 11. Writes
 # results/log/ablation/summary.csv and results/plot/ablation/.
+# Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 0:18 and 0.71 GB (one minute is Slurm's floor).
 #SBATCH --job-name=metarl-12-abl-summary
 #SBATCH --cpus-per-task=2
-#SBATCH --mem=8G
-#SBATCH --time=01:00:00
+#SBATCH --mem=1G
+#SBATCH --time=00:01:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh
 source slurm_code/ablation.sh

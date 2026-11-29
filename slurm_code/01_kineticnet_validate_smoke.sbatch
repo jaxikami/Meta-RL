@@ -8,10 +8,12 @@
 #      certificates the manuscript reports, and am_plot/am_validation.png;
 #   4. run both smoke tests, so a broken environment stops the chain before
 #      it spends GPU hours.
+# Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 12:38 and 2.19 GB with a KineticNet retrain.
 #SBATCH --job-name=metarl-01-apn-smoke
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=16G
-#SBATCH --time=03:00:00
+# 2.5 GB, in MB: Slurm takes whole numbers.
+#SBATCH --mem=2560M
+#SBATCH --time=00:15:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh
 workers 12

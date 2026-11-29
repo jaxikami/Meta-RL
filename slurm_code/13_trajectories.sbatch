@@ -8,10 +8,12 @@
 # Writes results/plot/<tag>/trajectory_<scenario>.png (the last pick run
 # overwrites the figure, so each pick runs into its own folder) and
 # results/log/<tag>/trajectories_<pick>.json.
+# Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 0:43 and 1.38 GB.
 #SBATCH --job-name=metarl-13-trajectories
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=16G
-#SBATCH --time=02:00:00
+# 1.5 GB, in MB: Slurm takes whole numbers.
+#SBATCH --mem=1536M
+#SBATCH --time=00:01:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh
 banner

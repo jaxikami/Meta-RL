@@ -27,6 +27,7 @@ These jobs produce every result the manuscript reports:
 | APN heads, accuracy and certificates (architecture, Table of heads) | 1 | step 1's log in `slurm_logs/`, `am_plot/am_validation.png` |
 | Case study 1: CERL vs meta-RL on T1a, T1b, T2, T3 | 2, 3, 4 | `results/log/runout/eval_summary.json`, `results/plot/runout/` |
 | Case study 1: detection (gate, decoded parameters, latent z) | 5 | `results/log/runout/z_informativeness.json` |
+| Case study 1: schedule (Gantt) and control charts of both agents on one task per scenario | 13 | `results/plot/runout/trajectories_{median,best}/` |
 | Case study 2: choice of the structural error ΔC (scripted recipes) | 6 | `five_reactor/results/log/runout/calibration.json` |
 | Case study 2: adaptive vs frozen z, both test cases | 7, 8 | `five_reactor/results/` |
 | Component ablation: z x multi-task factorial (the introduction's TODO) | 9, 10, 12 | `results/log/ablation/summary.csv`, `results/plot/ablation/` |
@@ -105,6 +106,12 @@ create the folder (a job without it fails with no log).
 | 10 | `10_ablation_factorial.sbatch` | array 0–11: `full`, `no_z`, `no_multitask`, `no_z_multitask` x seeds 0–2 | 9 | H100, 16 CPU, 16 GB, 9.75 h each |
 | 11 | `11_ablation_layers.sbatch` | array 0–11: `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` x seeds 0–2 | 9 | H100, 16 CPU, 16 GB, 9.75 h each |
 | 12 | `12_ablation_summary.sbatch` | `python -m metarl.ablation --summarize-only` (both designs) | 10, 11 | 2 CPU, 8 GB, 1 h |
+| 13 | `13_trajectories.sbatch` | `python -m metarl plot_trajectories`, median and best task | 4 | 4 CPU, 16 GB, 2 h |
+
+Step 13 draws the three scenarios where meta-RL gains most on average, on
+their median-gain task (a typical episode) and their best one; to draw
+others, name them: `sbatch slurm_code/13_trajectories.sbatch leak_extreme`.
+After a finished run it can be submitted on its own.
 
 Steps 6, 7 and 9 need only step 1, so they can run alongside steps 2–5, and
 steps 10 and 11 can run side by side. An ablation run whose record already

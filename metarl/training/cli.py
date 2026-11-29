@@ -35,7 +35,9 @@ Run ``python -m metarl <mode>`` from the repository root. Modes (default
                        the actor acts on?
     plot_curves        redraw the training curves from the logs
     plot_eval          redraw the evaluation figures from eval.json
-    all                train saferl -> meta -> evaluate -> z_informativeness
+    plot_trajectories  schedule (Gantt) and control charts of both arms on
+                       one task per scenario [scenario ...]
+    all              train saferl -> meta -> evaluate -> z_informativeness
 
 Environment variables: ``PLANT_SEED`` (default 0), ``PLANT_RUN_TAG``
 (subfolder for checkpoints, logs and plots), ``PLANT_HELDOUT_WORKERS``,
@@ -95,6 +97,9 @@ def main(argv):
             with open(summary_path) as f:
                 tiers = json.load(f).get("tiers", {})
         plot_eval(results, tiers)
+    elif mode == "plot_trajectories":
+        from metarl.training.trajectories import plot_trajectories
+        plot_trajectories(argv[2:] or None)
     elif mode == "all":
         for a in ARM_ORDER:
             _train(a)
@@ -103,6 +108,7 @@ def main(argv):
     else:
         print(f"unknown mode {mode!r}; expected one of "
               f"{', '.join(sorted(known))}, train_apn, evaluate, "
-              f"z_informativeness, plot_curves, plot_eval, all")
+              f"z_informativeness, plot_curves, plot_eval, "
+              f"plot_trajectories, all")
         return 2
     return 0

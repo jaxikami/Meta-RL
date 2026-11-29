@@ -164,7 +164,7 @@ def _start_episode(env, agent, task, disturbance, index=0, keep_states=False):
             "viol_depth_max": {cid: 0.0 for cid in DEPTH_CONSTRAINTS}}
 
 
-def _advance(env, agent, ep, stop_at=None):
+def _advance(env, agent, ep, stop_at=None, recorder=None):
     """Step a deterministic episode, accumulating into ``ep``.
 
     Args:
@@ -173,6 +173,9 @@ def _advance(env, agent, ep, stop_at=None):
         ep: Accumulator from ``_start_episode``; updated in place.
         stop_at: Optional inner step: stops at the last control-step boundary
             from which the next step cannot reach it.
+        recorder: Optional ``recorder(env, info)`` called after every step
+            (``trajectories`` reads the plant state there); it must not
+            change the episode.
     """
     while not ep["done"]:
         if (stop_at is not None
@@ -211,6 +214,8 @@ def _advance(env, agent, ep, stop_at=None):
         ep["storage_traj"].append(float(env.S_mass))
         ep["r_traj"].append(r)
         ep["v_traj"].append(float(info["violation_events"] > 0))
+        if recorder is not None:
+            recorder(env, info)
 
 
 def _episode_metrics(env, agent, ep):

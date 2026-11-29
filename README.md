@@ -678,7 +678,13 @@ python -m metarl all
 ```
 
 Or one stage at a time: `train_saferl`, `train_meta`, `evaluate`,
-`z_informativeness`, `plot_eval`, `plot_curves`.
+`z_informativeness`, `plot_eval`, `plot_curves`. After `evaluate`,
+`plot_trajectories [scenario ...]` replays one task per scenario for both
+arms, exactly as `evaluate` scored it, and draws the schedule (Gantt) and
+control charts: tank level, heat load, on-spec ethanol, cumulative burden
+and meta's gate (`metarl/training/trajectories.py`). Without names it draws
+the three scenarios with the largest mean paired gain, each on its
+median-gain task (`PLANT_TRAJ_PICK=best` or `worst` for the extremes).
 
 The ablation study (leave-one-out, seeds 0–2; `--help` for the options,
 `--dry-run` to list the runs, `--summarize-only` to redraw):

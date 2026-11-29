@@ -1,10 +1,11 @@
 #!/bin/bash
-# Submit steps 1-11 at once, each waiting for the steps it needs:
+# Submit steps 1-12 at once, each waiting for the steps it needs:
 #   1 -> 2 -> 3 -> 4, 5
 #   1 -> 6;   1 -> 7 -> 8
-#   1 -> 9 (3 seeds) -> 10 (12 runs) -> 11
+#   1 -> 9 (3 seeds) -> 10 (factorial, 12 runs) and 11 (layers, 12 runs) -> 12
 # From the repository root, after step 0:  bash slurm_code/submit_all.sh
-# To skip the ablation (9-11), run:        ABLATION=0 bash slurm_code/submit_all.sh
+# To skip the whole ablation (9-12):       ABLATION=0 bash slurm_code/submit_all.sh
+# To skip only the layer ablation (11):    LAYERS=0 bash slurm_code/submit_all.sh
 set -euo pipefail
 : "${SBATCH_ACCOUNT:?first: export SBATCH_ACCOUNT=def-yourpi}"
 cd "$(dirname "$0")/.."
@@ -21,8 +22,13 @@ j8=$(sub --dependency=afterok:"$j7" slurm_code/08_five_reactor_evaluate.sbatch)
 echo "submitted: 1=$j1 2=$j2 3=$j3 4=$j4 5=$j5 6=$j6 7=$j7 8=$j8"
 if [ "${ABLATION:-1}" != "0" ]; then
     j9=$(sub --dependency=afterok:"$j1" slurm_code/09_ablation_saferl.sbatch)
-    j10=$(sub --dependency=afterok:"$j9" slurm_code/10_ablation_variants.sbatch)
-    j11=$(sub --dependency=afterok:"$j10" slurm_code/11_ablation_summary.sbatch)
-    echo "submitted: 9=$j9 10=$j10 11=$j11"
+    j10=$(sub --dependency=afterok:"$j9" slurm_code/10_ablation_factorial.sbatch)
+    after="$j10"
+    if [ "${LAYERS:-1}" != "0" ]; then
+        j11=$(sub --dependency=afterok:"$j9" slurm_code/11_ablation_layers.sbatch)
+        after="$j10:$j11"
+    fi
+    j12=$(sub --dependency=afterok:"$after" slurm_code/12_ablation_summary.sbatch)
+    echo "submitted: 9=$j9 10=$j10 11=${j11:-skipped} 12=$j12"
 fi
 echo "watch: squeue -u $USER"

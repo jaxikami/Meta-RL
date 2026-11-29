@@ -325,8 +325,7 @@ def evaluate_run(spec, n_episodes):
     """
     from metarl.training.tasks import seed_everything, make_arm_env
     from metarl.training.evaluate import (eval_task_pools, ablation_scenarios,
-                                          scenario_groups,
-                                          scenario_rows_in_process,
+                                          scenario_groups, _scenario_rows,
                                           _aggregate_rows, _z_label)
     seed_everything(SEED)
     env = make_arm_env(spec)
@@ -336,8 +335,11 @@ def evaluate_run(spec, n_episodes):
     scenarios = ablation_scenarios(*eval_task_pools(n_episodes),
                                    env.max_steps // 2, env.max_steps)
     print(f"[eval] {spec.name}: {len(scenarios)} scenarios ...", flush=True)
-    rows = scenario_rows_in_process(env, agent, scenario_groups(scenarios),
-                                    scenarios)
+    # In EVAL_WORKERS processes, as evaluate() runs (in-process if the pool
+    # fails): in-process, 100 tasks took 1.1 h on the desktop (1.7 h for
+    # no_mask), too long beside a training run in one cluster job.
+    rows = _scenario_rows({spec.name: env}, {spec.name: agent}, [spec.name],
+                          scenario_groups(scenarios), scenarios)[spec.name]
     return {name: _compact(_aggregate_rows(
                 rows[name], sc["dist"], env.control_action_interval,
                 _z_label(agent)))

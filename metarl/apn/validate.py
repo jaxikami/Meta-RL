@@ -10,9 +10,11 @@ APN's own predictions, as ground truth:
     3. Projection      aggressive actions on visited plant states, projected and
                        then executed: violation rates per constraint with and
                        without the projection.  Containment and heat run the
-                       real env (two holds, heat over the head's horizon);
-                       purity holds each reactor's projected action to
-                       harvest in the vectorized plant.
+                       real env (four holds: heat over its head's 10 h,
+                       storage run-out over its head's 20 h, on the same
+                       states with the tank lowered); purity holds each
+                       reactor's projected action to harvest in the
+                       vectorized plant.
     4. Safety gradient a step down the safety loss raises violated margins.
     5. Latency         projection time per control step (CPU, one state).
 
@@ -31,8 +33,8 @@ import torch
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.apn.data import make_dataset
 from metarl.apn.apn import MultiHeadAPN
-from metarl.apn.constants import HEAT_HORIZON_H, MASS_BUFFER, STORAGE_BUFFER
-from metarl.env.config import MAX_HEAT_LOAD, MIN_PRODUCT_TITER, S_MAX, get_main_reactor_config
+from metarl.apn.constants import DRAIN_HORIZON_H, HEAT_HORIZON_H, I_S, MASS_BUFFER, STORAGE_BUFFER
+from metarl.env.config import MAX_HEAT_LOAD, MIN_PRODUCT_TITER, S_MAX, S_MIN, get_main_reactor_config
 from metarl.env.safe import FermentationEnv
 from metarl.apn.validation_plots import plot_validation
 from metarl.apn.plant_sim import DECISION_H, Plant, behaviour_actions, behaviour_states, held_rollout, masked_action
@@ -110,29 +112,39 @@ def check_learned_heads(apn, seed, workers):
     m = evaluate(apn.kinetic, *to_tensors(data, "cpu"))
     print(f"[2] Learned heads, {len(idx):,} fresh pairs: heat MAE {m['heat_mae']:.1f} kg/h "
           f"(R2 {m['heat_r2']:.4f}), harvest titer MAE {m['titer_mae']:.2f} g/L, purity sign "
-          f"{m['purity_sign_acc']:.4f} (within 5 g/L of spec {m['purity_sign_acc_near_spec']:.3f})")
+          f"{m['purity_sign_acc']:.4f} (within 5 g/L of spec {m['purity_sign_acc_near_spec']:.3f}), "
+          f"cumulative discharge R2 {m['drain_r2']:.4f} (horizon total MAE "
+          f"{m['drain_total_mae'] / 1e3:.2f} t)")
     metrics = {"n": len(idx), "heat_r2": (float(m["heat_r2"]), 0.98),
                "purity_sign_acc": (float(m["purity_sign_acc"]), 0.97),
+               "drain_r2": (float(m["drain_r2"]), 0.98),
                "purity_sign_acc_near_spec": float(m["purity_sign_acc_near_spec"]),
-               "heat_mae": float(m["heat_mae"]), "titer_mae": float(m["titer_mae"])}
-    return m["heat_r2"] > 0.98 and m["purity_sign_acc"] > 0.97, metrics
+               "heat_mae": float(m["heat_mae"]), "titer_mae": float(m["titer_mae"]),
+               "drain_total_mae": float(m["drain_total_mae"])}
+    return all(v > lim for v, lim in (metrics["heat_r2"], metrics["purity_sign_acc"],
+                                      metrics["drain_r2"])), metrics
 
 
 def _execute(env, internal, action):
-    """Two holds of ``action`` (re-masked at the second decision) from a snapshot.
+    """Hold ``action`` (re-masked at every decision) from a snapshot over both learned horizons.
 
     Returns:
-        (set of violation ids in the first hold, peak plant heat load over both holds).
+        (set of violation ids in the first hold, peak plant heat load over
+        HEAT_HORIZON_H, whether storage ran below S_min within DRAIN_HORIZON_H).
     """
     env._set_full_internal_state(internal)
     env.clear_disturbances()
     _, _, _, info = env.step(action)
     ids = set(info["violation_counts"])
     peak = info["heat_load_peak"]
-    for _ in range(HEAT_HORIZON_H // DECISION_H - 1):
+    dry = 4 in ids
+    for k in range(1, max(HEAT_HORIZON_H, DRAIN_HORIZON_H) // DECISION_H):
         _, _, _, info = env.step(masked_action(env.current_stage, action))
-        peak = max(peak, info["heat_load_peak"])
-    return ids, peak
+        if k < HEAT_HORIZON_H // DECISION_H:
+            peak = max(peak, info["heat_load_peak"])
+        if k < DRAIN_HORIZON_H // DECISION_H:
+            dry |= 4 in info["violation_counts"]
+    return ids, peak, dry
 
 
 def check_projection(apn, snaps, rng):
@@ -146,7 +158,8 @@ def check_projection(apn, snaps, rng):
     """
     env = _make_env()
     groups = {1: "reactor overflow", 3: "storage overflow", 4: "storage underflow",
-              9: "heat cap (10 h)"}
+              "4h": f"storage run-out ({DRAIN_HORIZON_H} h, low tank)",
+              9: f"heat cap ({HEAT_HORIZON_H} h)"}
     stat = {g: {"raw": 0, "cert": 0, "cert_viol": 0} for g in groups}
     purity_m, purity_t = [], []
     for obs, internal in snaps:
@@ -167,11 +180,24 @@ def check_projection(apn, snaps, rng):
                 4: bool(h["storage_under"] >= 0), 9: bool(h["heat"] >= 0)}
         for g in past:
             stat[g]["past"] = stat[g].get("past", 0) + past[g]
-        ids_raw, peak_raw = _execute(env, internal, raw)
-        ids, peak = _execute(env, internal, proj)
+        ids_raw, peak_raw, _ = _execute(env, internal, raw)
+        ids, peak, _ = _execute(env, internal, proj)
+        # Random behaviour never runs the tank low, where the run-out head
+        # binds (its raw actions ran it dry in 0.0% of these states): certify
+        # it on the same state with the tank lowered to 1.2-9 x S_min.
+        s_low = rng.uniform(1.2, 9.0) * S_MIN
+        low = dict(internal, S_mass=s_low)
+        obs_low = obs.copy()
+        obs_low[:, I_S] = s_low / S_MAX
+        low_t = torch.tensor(obs_low)[None]
+        proj_low, _ = apn.project(low_t, torch.tensor(raw)[None])
+        with torch.no_grad():
+            cert["4h"] = bool(apn.head_margins(low_t, proj_low)["storage_runout"] >= 0)
+        _, _, dry_raw = _execute(env, low, raw)
+        _, _, dry = _execute(env, low, proj_low[0].numpy())
         for g in groups:
-            hit_raw = (peak_raw > MAX_HEAT_LOAD) if g == 9 else (g in ids_raw)
-            hit = (peak > MAX_HEAT_LOAD) if g == 9 else (g in ids)
+            hit_raw = {9: peak_raw > MAX_HEAT_LOAD, "4h": dry_raw}.get(g, g in ids_raw)
+            hit = {9: peak > MAX_HEAT_LOAD, "4h": dry}.get(g, g in ids)
             stat[g]["raw"] += hit_raw
             if cert[g]:
                 stat[g]["cert"] += 1
@@ -179,7 +205,7 @@ def check_projection(apn, snaps, rng):
         pre = stage <= 2
         if pre.any():
             plant = Plant.from_obs(obs[pre])
-            _, titer, reached = held_rollout(plant, proj[pre].astype(np.float64), 1)
+            _, titer, reached, _ = held_rollout(plant, proj[pre].astype(np.float64), 1)
             purity_m.extend(h["purity"][0].numpy()[pre][reached])
             purity_t.extend(titer[reached])
 

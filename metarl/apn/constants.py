@@ -5,8 +5,8 @@ import os
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import (  # noqa: F401  (re-exported for the safety layer)
-    C_MAX_LIMITS, CONTROL_ACTION_INTERVAL, DISCHARGE_FLOOR_KG, DRY_FLOOR_KG, FC5_NORM, FLF_NORM,
-    M_NORM, MAX_FLOW_OUT_REAC, S_OUT_RATE, SPECIES_IDX
+    BASE_CREDITS, C_MAX_LIMITS, CONTROL_ACTION_INTERVAL, DISCHARGE_FLOOR_KG, DRY_FLOOR_KG,
+    FC5_NORM, FLF_NORM, M_NORM, MAX_FLOW_OUT_REAC, S_OUT_RATE, SPECIES_IDX
 )
 
 # ─── Observation Layout (envs.plant.FermentationPlant.get_state_norm) ─────────────
@@ -49,5 +49,16 @@ TITER_REF = 100.0      # g/L
 # Temperature of the smooth max over the heat profile, in fractions of the
 # cap; it overestimates the peak by at most HEAT_TAU * log(HEAT_HORIZON_H).
 HEAT_TAU = 0.005
+# Storage run-out head: each reactor's discharge into storage over the next
+# DRAIN_HORIZON_H hours (four holds).  At the 1.5 t/h draw it starts to bind
+# below about 35 t, where only a reactor already near or in unload can refill
+# the tank in time.  Its smooth min over the horizon, in fractions of S_max,
+# underestimates the lowest level by at most STORAGE_TAU * log(DRAIN_HORIZON_H),
+# about 1.2 t.
+DRAIN_HORIZON_H = 20
+STORAGE_TAU = 0.001
+# Stage credits burnt per hour on the fastest schedule (time command 1:
+# FermentationEnv runs 0.5 + 1.5 u credits per hour).
+MAX_CREDIT_RATE = 2.0
 
 KINETIC_PATH = os.path.join("policy", "apn_kinetic.pth")

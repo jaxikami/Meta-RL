@@ -178,7 +178,7 @@ def masked_action(stage, action):
 
 # ─── Held-Action Rollouts ─────────────────────────────────────────────────────
 
-def held_rollout(plant, action, heat_hours, max_hours=400):
+def held_rollout(plant, action, heat_hours, max_hours=400, drain_hours=0):
     """Hold ``action`` (re-decided every DECISION_H hours) and record the learned heads' targets.
 
     Args:
@@ -186,23 +186,27 @@ def held_rollout(plant, action, heat_hours, max_hours=400):
         action: Raw actions [N, 4] in [-1, 1].
         heat_hours: Length of the heat-load profile to record.
         max_hours: Cap on the wait for unload.
+        drain_hours: Length of the discharge profile to record.
 
     Returns:
         A tuple of heat [N, heat_hours] (kg/h at the end of each hour), the
         harvest titer [N] (titer standing when unload begins, i.e. what the
         first drain draws; NaN for reactors already in stage 3 or 4 or that
-        never got there) and reached [N] (bool).
+        never got there), reached [N] (bool) and drain [N, drain_hours] (kg
+        discharged into storage in each hour).
     """
     n = plant.M.size
     heat = np.zeros((n, heat_hours))
+    drain = np.zeros((n, drain_hours))
     titer = np.full(n, np.nan)
     pending = plant.stage <= 2
     reached = np.zeros(n, dtype=bool)
     active = np.arange(n)
     sub = plant
     u = None
+    profile_hours = max(heat_hours, drain_hours)
     for t in range(max_hours):
-        if t >= heat_hours:
+        if t >= profile_hours:
             keep = pending[active]
             if not keep.any():
                 break
@@ -223,16 +227,18 @@ def held_rollout(plant, action, heat_hours, max_hours=400):
             reached[idx] = True
         if t < heat_hours:
             heat[active, t] = sub.heat_load()
-    return heat, titer, reached
+        if t < drain_hours:
+            drain[active, t] = sub.last_out
+    return heat, titer, reached, drain
 
 
 def _label_chunk(job):
     """Worker: held_rollout on one chunk (module-level so processes can pickle it)."""
-    obs, params, action, heat_hours, max_hours = job
-    return held_rollout(Plant.from_obs(obs, params), action, heat_hours, max_hours)
+    obs, params, action, heat_hours, max_hours, drain_hours = job
+    return held_rollout(Plant.from_obs(obs, params), action, heat_hours, max_hours, drain_hours)
 
 
-def label(obs, params, action, heat_hours, max_hours=400, workers=None, chunk=4096):
+def label(obs, params, action, heat_hours, max_hours=400, workers=None, chunk=4096, drain_hours=0):
     """held_rollout() for many (state, action) pairs, split over processes.
 
     Args:
@@ -243,15 +249,17 @@ def label(obs, params, action, heat_hours, max_hours=400, workers=None, chunk=40
         max_hours: Cap on the wait for unload.
         workers: Processes (default: all cores; 1 runs in this process).
         chunk: Samples per job.
+        drain_hours: Discharge-profile length.
 
     Returns:
-        heat [N, heat_hours], titer [N], reached [N], as held_rollout().
+        heat [N, heat_hours], titer [N], reached [N] and drain
+        [N, drain_hours], as held_rollout().
     """
     n = len(obs)
     if params is None:
         params = np.tile(NOMINAL_PARAMS, (n, 1))
-    jobs = [(obs[i:i + chunk], params[i:i + chunk], action[i:i + chunk], heat_hours, max_hours)
-            for i in range(0, n, chunk)]
+    jobs = [(obs[i:i + chunk], params[i:i + chunk], action[i:i + chunk], heat_hours, max_hours,
+             drain_hours) for i in range(0, n, chunk)]
     workers = workers or os.cpu_count() or 1
     if workers <= 1 or len(jobs) == 1:
         parts = [_label_chunk(j) for j in jobs]

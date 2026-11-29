@@ -2,9 +2,10 @@
 
 The APN's exact heads are the plant's own arithmetic and are not trained.  The
 learned heads regress what one reactor does if its action is held
-(metarl/apn/data.py): its heat-load profile over the next HEAT_HORIZON_H hours
-and its titer when unload begins.  Both losses are Huber losses on outputs
-scaled by apn.HEAT_REF / apn.TITER_REF; the titer loss is weighted towards the
+(metarl/apn/data.py): its heat-load profile over the next HEAT_HORIZON_H hours,
+its titer when unload begins and its discharge into storage over the next
+DRAIN_HORIZON_H hours.  All three losses are Huber losses on outputs scaled by
+HEAT_REF / TITER_REF / F_OUT_KGH; the titer loss is weighted towards the
 purity spec, where the purity head's sign is decided.
 
 Usage:
@@ -23,7 +24,7 @@ import torch.nn.functional as F
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.apn.data import DATA_PATH
-from metarl.apn.constants import HEAT_REF, KINETIC_PATH, TITER_REF
+from metarl.apn.constants import F_OUT_KGH, HEAT_REF, KINETIC_PATH, TITER_REF
 from metarl.apn.kinetic import KineticNet
 from metarl.env.config import MIN_PRODUCT_TITER
 
@@ -35,46 +36,57 @@ SPEC_WIDTH = 5.0
 
 
 def to_tensors(data, device):
-    """Dataset dict -> (obs, action, heat, titer, has_titer) tensors on ``device``."""
+    """Dataset dict -> (obs, action, heat, titer, has_titer, drain) tensors on ``device``."""
+    if "drain" not in data:
+        raise KeyError("the KineticNet dataset has no 'drain' profile (it predates the storage "
+                       "run-out head); regenerate it with python -m metarl.apn.data")
     titer = np.nan_to_num(data["titer"], nan=0.0)
     return (torch.as_tensor(data["obs"], device=device),
             torch.as_tensor(data["action"], device=device),
             torch.as_tensor(data["heat"], device=device),
             torch.as_tensor(titer, device=device),
-            torch.as_tensor(~np.isnan(data["titer"]), device=device))
+            torch.as_tensor(~np.isnan(data["titer"]), device=device),
+            torch.as_tensor(data["drain"], device=device))
 
 
-def kinetic_loss(model, obs, action, heat, titer, has_titer):
+def kinetic_loss(model, obs, action, heat, titer, has_titer, drain):
     """Huber loss of KineticNet on one batch (scaled targets)."""
-    heat_p, titer_p = model(obs, action)
+    heat_p, titer_p, drain_p = model(obs, action)
     l_heat = F.smooth_l1_loss(heat_p / HEAT_REF, heat / HEAT_REF, beta=0.02)
     w = (1.0 + SPEC_EMPHASIS * torch.exp(-(titer - MIN_PRODUCT_TITER).abs() / SPEC_WIDTH)) * has_titer
     l_titer = (F.smooth_l1_loss(titer_p / TITER_REF, titer / TITER_REF, beta=0.02, reduction="none")
                * w).sum() / w.sum().clamp(min=1.0)
-    return l_heat + l_titer
+    l_drain = F.smooth_l1_loss(drain_p / F_OUT_KGH, drain / F_OUT_KGH, beta=0.02)
+    return l_heat + l_titer + l_drain
+
+
+def _r2(pred, true):
+    return 1.0 - (pred - true).pow(2).sum() / (true - true.mean()).pow(2).sum().clamp(min=1e-12)
 
 
 @torch.no_grad()
-def evaluate(model, obs, action, heat, titer, has_titer, batch=16384):
-    """Validation metrics: heat MAE/R2, titer MAE and purity-sign accuracy."""
+def evaluate(model, obs, action, heat, titer, has_titer, drain, batch=16384):
+    """Validation metrics: heat MAE/R2, titer MAE, purity-sign accuracy and discharge R2/MAE."""
     model.eval()
-    hp, tp = [], []
+    hp, tp, dp = [], [], []
     for i in range(0, len(obs), batch):
-        h, t = model(obs[i:i + batch], action[i:i + batch])
+        h, t, d = model(obs[i:i + batch], action[i:i + batch])
         hp.append(h)
         tp.append(t)
-    hp, tp = torch.cat(hp), torch.cat(tp)
-    res = (hp - heat).pow(2).sum()
-    tot = (heat - heat.mean()).pow(2).sum()
+        dp.append(d)
+    hp, tp, dp = torch.cat(hp), torch.cat(tp), torch.cat(dp)
     t_true, t_pred = titer[has_titer], tp[has_titer]
     near = (t_true - MIN_PRODUCT_TITER).abs() < SPEC_WIDTH
     sign = (t_pred >= MIN_PRODUCT_TITER) == (t_true >= MIN_PRODUCT_TITER)
     return {
         "heat_mae": float((hp - heat).abs().mean()),
-        "heat_r2": float(1.0 - res / tot),
+        "heat_r2": float(_r2(hp, heat)),
         "titer_mae": float((t_pred - t_true).abs().mean()),
         "purity_sign_acc": float(sign.float().mean()),
         "purity_sign_acc_near_spec": float(sign[near].float().mean()) if near.any() else None,
+        # What the storage head sums: the inflow up to every hour of the horizon.
+        "drain_r2": float(_r2(dp.cumsum(-1), drain.cumsum(-1))),
+        "drain_total_mae": float((dp.sum(-1) - drain.sum(-1)).abs().mean()),
     }
 
 
@@ -114,7 +126,9 @@ def fit(model, train, steps, lr, batch=4096, weight_decay=1e-5, val=None, log_ev
             print(f"  step {step:6d} | loss {loss.item():.5f} | heat MAE {metrics['heat_mae']:.1f} kg/h "
                   f"R2 {metrics['heat_r2']:.4f} | titer MAE {metrics['titer_mae']:.2f} g/L | "
                   f"purity sign {metrics['purity_sign_acc']:.4f} "
-                  f"(near spec {metrics['purity_sign_acc_near_spec']:.3f})", flush=True)
+                  f"(near spec {metrics['purity_sign_acc_near_spec']:.3f}) | "
+                  f"drain R2 {metrics['drain_r2']:.4f} "
+                  f"(horizon total MAE {metrics['drain_total_mae'] / 1e3:.2f} t)", flush=True)
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False)

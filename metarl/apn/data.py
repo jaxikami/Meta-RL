@@ -7,7 +7,9 @@ the action in the vectorized plant (plant_sim.held_rollout):
 
     heat   the reactor's CO2 evolution rate at each of the next
            HEAT_HORIZON_H hours;
-    titer  its titer when unload begins (states in stages 0-2 only).
+    titer  its titer when unload begins (states in stages 0-2 only);
+    drain  the mass it discharges into storage in each of the next
+           DRAIN_HORIZON_H hours.
 
 States come from random piecewise-constant behaviour trajectories
 (plant_sim.behaviour_states), so concentrations are ones the kinetics actually
@@ -24,7 +26,7 @@ import time
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.apn.constants import HEAT_HORIZON_H
+from metarl.apn.constants import DRAIN_HORIZON_H, HEAT_HORIZON_H
 from metarl.apn.plant_sim import behaviour_actions, behaviour_states, label, masked_action
 
 DATA_PATH = os.path.join("policy", "apn_kinetic_data.npz")
@@ -54,14 +56,17 @@ def make_dataset(obs, params, rng, workers=None, max_hours=400):
 
     Returns:
         Dict with 'obs' [N, 25], 'action' [N, 4] (stage-masked), 'heat'
-        [N, HEAT_HORIZON_H] (kg/h) and 'titer' [N] (g/L, NaN when the reactor
-        was not before unload or never reached it).
+        [N, HEAT_HORIZON_H] (kg/h), 'titer' [N] (g/L, NaN when the reactor
+        was not before unload or never reached it) and 'drain'
+        [N, DRAIN_HORIZON_H] (kg per hour).
     """
     stage = obs[:, 16:21].argmax(1)
     action = masked_action(stage, sample_actions(len(obs), rng))
-    heat, titer, _ = label(obs, params, action, HEAT_HORIZON_H, max_hours, workers)
+    heat, titer, _, drain = label(obs, params, action, HEAT_HORIZON_H, max_hours, workers,
+                                  drain_hours=DRAIN_HORIZON_H)
     return {"obs": obs.astype(np.float32), "action": action,
-            "heat": heat.astype(np.float32), "titer": titer.astype(np.float32)}
+            "heat": heat.astype(np.float32), "titer": titer.astype(np.float32),
+            "drain": drain.astype(np.float32)}
 
 
 def generate(n_reactors=2048, n_samples=200000, seed=0, workers=None, path=DATA_PATH):
@@ -88,7 +93,8 @@ def generate(n_reactors=2048, n_samples=200000, seed=0, workers=None, path=DATA_
     print(f"[Data] {len(idx):,} labelled pairs in {time.perf_counter() - t0:.0f} s "
           f"({pre.mean():.0%} with a harvest titer; "
           f"heat p50/p99 {np.percentile(data['heat'], 50):.0f}/{np.percentile(data['heat'], 99):.0f} kg/h, "
-          f"titer p5/p50/p95 {np.nanpercentile(data['titer'], [5, 50, 95]).round(1)} g/L)")
+          f"titer p5/p50/p95 {np.nanpercentile(data['titer'], [5, 50, 95]).round(1)} g/L, "
+          f"{(data['drain'].sum(1) > 0).mean():.0%} discharging within {DRAIN_HORIZON_H} h)")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     np.savez_compressed(path, **data)
     return data

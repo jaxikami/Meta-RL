@@ -32,6 +32,9 @@ Heads (constraint id in brackets; R = one per reactor, P = plant-wide):
                                   never drains below 50 kg)
     storage_over   [3] P exact    S after the hold <= 95% S_max
     storage_under  [4] P exact    S after the hold >= 105% S_min
+    storage_runout [4] P learned  S at every hour of the next DRAIN_HORIZON_H, if
+                                  every action is held, >= 105% S_min: the reactors'
+                                  predicted discharge against the downstream draw
     titer_drain    [7] R exact    no discharge while the titer is below 102% of
                                   MIN_HARVEST_TITER
     purity         [8] R learned  titer when unload begins, if the action is held,
@@ -42,6 +45,9 @@ Heads (constraint id in brackets; R = one per reactor, P = plant-wide):
 
 Plant-wide heads are sums of per-reactor terms, and KineticNet sees one reactor
 at a time, so the APN works for any number of reactors without retraining.
+The two storage-underflow heads split the work: storage_under is exact for the
+hold, storage_runout sees the tank running dry before the hold that does it,
+while speeding a batch into unload (time dim) can still refill it.
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -58,8 +64,8 @@ from metarl.env.config import MAX_HEAT_LOAD, MIN_HARVEST_TITER, MIN_PRODUCT_TITE
 from metarl.apn.constants import (
     ACTION_DIM, DISCHARGE_FLOOR_KG, DRY_FLOOR_KG, F_OUT_KGH, FC5_NORM, FLF_NORM, HEAT_BUFFER,
     HEAT_TAU, HOLD_H, I_ETH, I_FC5, I_FLF, I_M, I_MMAX, I_S, I_STAGE, KINETIC_PATH, M_NORM,
-    MASS_BUFFER, PURITY_BUFFER, REACTOR_FEATURES, S_OUT_KGH, STORAGE_BUFFER, TITER_BUFFER,
-    TITER_NORM, UNDERFLOW_BUFFER
+    MASS_BUFFER, PURITY_BUFFER, REACTOR_FEATURES, S_OUT_KGH, STORAGE_BUFFER, STORAGE_TAU,
+    TITER_BUFFER, TITER_NORM, UNDERFLOW_BUFFER
 )
 from metarl.apn.kinetic import KineticNet
 
@@ -91,6 +97,7 @@ HEADS = (
     HeadSpec("underflow", 2, True, True, 100.0, (1, 2, 3)),
     HeadSpec("storage_over", 3, False, True, 100.0, (3,)),
     HeadSpec("storage_under", 4, False, True, 3.0, (3,)),
+    HeadSpec("storage_runout", 4, False, False, 3.0, (0, 3)),
     HeadSpec("titer_drain", 7, True, True, 30.0, (3,)),
     HeadSpec("purity", 8, True, False, 1.0, (0, 1, 2)),
     HeadSpec("heat", 9, False, False, 30.0, (0, 1, 2)),
@@ -169,12 +176,21 @@ class MultiHeadAPN(nn.Module):
         self._layouts = {}
 
     def load_kinetic(self, path=KINETIC_PATH, map_location=None):
-        """Load trained KineticNet weights; returns False when there are none."""
+        """Load trained KineticNet weights; returns False when there are none.
+
+        A checkpoint without one of this KineticNet's outputs (one trained
+        before the storage run-out head) counts as none: retrain it.
+        """
         if self.kinetic is None:
             return True
         if not os.path.exists(path):
             return False
         ckpt = torch.load(path, map_location=map_location, weights_only=True)
+        missing = sorted(set(self.kinetic.state_dict()) - set(ckpt["state_dict"]))
+        if missing:
+            print(f"[apn] {path} predates this KineticNet (no {', '.join(missing)}); "
+                  f"regenerate its data and retrain it")
+            return False
         self.kinetic.load_state_dict(ckpt["state_dict"])
         return True
 
@@ -221,7 +237,8 @@ class MultiHeadAPN(nn.Module):
             dm = dm + alpha * f_in + beta * m_now
             ds = ds + beta_s * S_MAX
         m_next = m_now + dm
-        s_next = state[:, 0, I_S] * S_MAX + ds
+        s_now = state[:, 0, I_S] * S_MAX
+        s_next = s_now + ds
 
         out = {
             "overflow": ((1.0 - MASS_BUFFER - off.get(1, 0.0)) * mmax - m_next) / mmax,
@@ -237,7 +254,7 @@ class MultiHeadAPN(nn.Module):
         out["titer_drain"] = -u[..., 3] * F.relu(spec - titer) / MIN_HARVEST_TITER
 
         if self.kinetic is not None:
-            heat, titer_h = self.kinetic(state[..., :REACTOR_FEATURES], action)
+            heat, titer_h, drain_h = self.kinetic(state[..., :REACTOR_FEATURES], action)
             spec_p = MIN_PRODUCT_TITER * (1.0 + PURITY_BUFFER + off.get(8, 0.0))
             pre_harvest = state[..., I_STAGE:I_STAGE + 3].sum(-1) > 0.5
             out["purity"] = torch.where(pre_harvest, (titer_h - spec_p) / MIN_PRODUCT_TITER,
@@ -245,6 +262,14 @@ class MultiHeadAPN(nn.Module):
             load = heat.sum(1) / MAX_HEAT_LOAD                       # [B, H]
             peak = HEAT_TAU * torch.logsumexp(load / HEAT_TAU, dim=-1)
             out["heat"] = (1.0 - HEAT_BUFFER - off.get(9, 0.0)) - peak
+            # The tank hour by hour: the reactors' predicted discharge against
+            # the downstream draw (and the residual's per-hold storage drift).
+            hours = torch.arange(1, drain_h.shape[-1] + 1, device=state.device, dtype=state.dtype)
+            s_path = s_now.unsqueeze(-1) + drain_h.sum(1).cumsum(-1) - S_OUT_KGH * hours
+            if residual is not None:
+                s_path = s_path + beta_s.unsqueeze(-1) * S_MAX * hours / HOLD_H
+            low = (s_path - S_MIN * (1.0 + STORAGE_BUFFER)) / S_MAX - off.get(4, 0.0)
+            out["storage_runout"] = -STORAGE_TAU * torch.logsumexp(-low / STORAGE_TAU, dim=-1)
         return out
 
     def _flatten(self, heads):

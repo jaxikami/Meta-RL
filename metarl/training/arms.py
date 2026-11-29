@@ -123,10 +123,19 @@ def get_arm(arm):
 
 
 def _train_kinetic():
-    """Generate the learned heads' data and fit KineticNet (Safe PPO's recipe)."""
+    """Generate the learned heads' data and fit KineticNet (Safe PPO's recipe).
+
+    A dataset without the discharge profile (from before the storage run-out
+    head) is regenerated too.
+    """
+    import numpy as np
     from metarl.apn.data import DATA_PATH, generate
     from metarl.apn.train import run_pretraining
-    if not os.path.exists(DATA_PATH):
+    current = False
+    if os.path.exists(DATA_PATH):
+        with np.load(DATA_PATH) as data:
+            current = "drain" in data.files
+    if not current:
         generate(seed=SEED)
     run_pretraining(seed=SEED)
 
@@ -134,23 +143,24 @@ def _train_kinetic():
 def _load_apn_for(spec, train_if_missing=False, quiet=False):
     """The APN when the arm calls for one: Safe PPO's multi-head APN.
 
-    Without a trained KineticNet (``policy/apn_kinetic.pth``) it is trained
-    first when ``train_if_missing``; otherwise the APN runs its exact heads
-    only, as Safe PPO does.
+    Without a trained KineticNet (``policy/apn_kinetic.pth``), or with one
+    that predates a learned head, it is trained first when
+    ``train_if_missing``; otherwise the APN runs its exact heads only, as
+    Safe PPO does.
     """
     if not (spec.apn or spec.apn_soft):
         return None
     from metarl.apn.apn import KINETIC_PATH, MultiHeadAPN
-    if train_if_missing and not os.path.exists(KINETIC_PATH):
-        print(f"[apn] no KineticNet at {KINETIC_PATH}: generating its data "
-              f"and training it")
-        _train_kinetic()
     apn = MultiHeadAPN().to(device)
+    if train_if_missing and not apn.load_kinetic(map_location=device):
+        print(f"[apn] no current KineticNet at {KINETIC_PATH}: generating its "
+              f"data and training it")
+        _train_kinetic()
     if not apn.load_kinetic(map_location=device):
         if not quiet:
-            print(f"WARNING: {KINETIC_PATH} not found (run python -m "
-                  f"metarl.apn.data, then python -m metarl.apn.train); the "
-                  f"APN runs its exact heads only.")
+            print(f"WARNING: no current KineticNet at {KINETIC_PATH} (run "
+                  f"python -m metarl.apn.data, then python -m "
+                  f"metarl.apn.train); the APN runs its exact heads only.")
         apn = MultiHeadAPN(use_kinetic=False).to(device)
     return apn
 

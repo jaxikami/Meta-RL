@@ -1,4 +1,4 @@
-"""Summary plot for the multi-head APN validation (python -m safety.validate)."""
+"""Summary plot for the multi-head APN validation (python -m metarl.apn.validate)."""
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
@@ -58,7 +58,8 @@ def _exact(ax, ok, m):
 
 def _learned(ax, ok, m):
     _style(ax, f'2 · Learned heads on fresh data  ({m["n"]:,} pairs)', ok)
-    rows = [('heat R²', *m["heat_r2"]), ('purity sign\naccuracy', *m["purity_sign_acc"])]
+    rows = [('heat R²', *m["heat_r2"]), ('purity sign\naccuracy', *m["purity_sign_acc"]),
+            ('discharge R²', *m["drain_r2"])]
     y = np.arange(len(rows))[::-1]
     for yi, (_, val, thr) in zip(y, rows):
         ax.plot([thr, 1.0], [yi, yi], color=GRID, lw=6, solid_capstyle='butt', zorder=1)
@@ -71,7 +72,8 @@ def _learned(ax, ok, m):
     ax.set_ylim(-0.7, len(rows) - 0.3)
     ax.grid(axis='y', visible=False)
     _footnote(ax, f'heat MAE {m["heat_mae"]:.1f} kg/h · titer MAE {m["titer_mae"]:.2f} g/L · '
-                  f'purity sign within 5 g/L of spec {m["purity_sign_acc_near_spec"]:.3f}')
+                  f'purity sign within 5 g/L of spec {m["purity_sign_acc_near_spec"]:.3f} · '
+                  f'discharge horizon MAE {m["drain_total_mae"] / 1e3:.2f} t')
 
 
 def _gradient(ax, ok, m):
@@ -142,7 +144,7 @@ def plot_validation(results, out_dir='am_plot', name='am_validation.png'):
     """Save the five validation checks as one figure.
 
     Args:
-        results: {check name: (passed, metrics)} as returned by safety.validate's checks.
+        results: {check name: (passed, metrics)} as returned by metarl.apn.validate's checks.
         out_dir: Output directory.
         name: File name.
 
@@ -164,8 +166,8 @@ def plot_validation(results, out_dir='am_plot', name='am_validation.png'):
     fig.suptitle(f'Multi-head APN safety layer: validation against the real plant  '
                  f'({n_pass}/{len(results)} checks pass)', x=0.08, y=0.965, ha='left', fontsize=14,
                  fontweight='bold', color=INK)
-    fig.text(0.08, 0.912, 'Pass rules: exact heads p99 error < 1e-3 · heat R² > 0.98 and purity sign > 0.97 · '
-             'projection never wrong when it certifies (0% overflow, ≤1% underflow/heat, ≤3% purity) · '
+    fig.text(0.08, 0.912, 'Pass rules: exact heads p99 error < 1e-3 · heat and discharge R² > 0.98, purity sign > 0.97 · '
+             'projection never wrong when it certifies (0% overflow, ≤1% underflow/run-out/heat, ≤3% purity) · '
              'gradient shrinks the shortfall.\nCoverage (how often it can certify) is shown, not graded.',
              fontsize=9, color=INK_2)
     os.makedirs(out_dir, exist_ok=True)

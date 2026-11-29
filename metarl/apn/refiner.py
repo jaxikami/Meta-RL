@@ -40,7 +40,8 @@ class APNRefiner:
             replay_size: Pretraining pairs kept for replay.
             noise: Std of the Gaussian perturbation of the policy's actions.
             seed: Seed.
-            data_path: Pretraining dataset to replay (skipped if missing).
+            data_path: Pretraining dataset to replay (skipped if missing, or
+                without the discharge profile the drain head needs).
         """
         self.kinetic = kinetic
         self.device = device
@@ -56,8 +57,11 @@ class APNRefiner:
         self.updates = 0
         self.refreshes = 0
         self.replay = None
-        if os.path.exists(data_path):
-            data = dict(np.load(data_path))
+        data = dict(np.load(data_path)) if os.path.exists(data_path) else None
+        if data is not None and "drain" not in data:
+            print(f"[apn] {data_path} predates the storage run-out head: refreshing without replay")
+            data = None
+        if data is not None:
             idx = self.rng.choice(len(data["obs"]), size=min(replay_size, len(data["obs"])),
                                   replace=False)
             self.replay = to_tensors({k: v[idx] for k, v in data.items()}, device)
@@ -100,9 +104,11 @@ class APNRefiner:
         obs = self.obs[idx]
         stage = obs[:, 16:21].argmax(1)
         action = masked_action(stage, self.act[idx] + self.rng.normal(0.0, self.noise, (len(idx), 4)))
-        heat, titer, _ = label(obs, None, action, self.kinetic.heat_steps, workers=1)
+        heat, titer, _, drain = label(obs, None, action, self.kinetic.heat_steps, workers=1,
+                                      drain_hours=self.kinetic.drain_steps)
         fresh = to_tensors({"obs": obs, "action": action, "heat": heat.astype(np.float32),
-                            "titer": titer.astype(np.float32)}, self.device)
+                            "titer": titer.astype(np.float32), "drain": drain.astype(np.float32)},
+                           self.device)
         if self.replay is not None:
             pick = torch.randint(0, len(self.replay[0]), (2 * self.n_label,), device=self.device)
             fresh = tuple(torch.cat([f, r[pick]]) for f, r in zip(fresh, self.replay))

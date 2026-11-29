@@ -261,17 +261,26 @@ PPO's settings:
 | `underflow` | 2 | reactor | exact: mass after the hold ≥ 105% of the dry floor | 100 | LF, C5, discharge |
 | `storage_over` | 3 | plant | exact: tank after the hold ≤ 95% S_MAX | 100 | discharge |
 | `storage_under` | 4 | plant | exact: tank after the hold ≥ 105% S_MIN | 3 | discharge |
+| `storage_runout` | 4 | plant | learned: smooth minimum of the tank over the next 20 h, every action held, ≥ 105% S_MIN | 3 | clock, discharge |
 | `titer_drain` | 7 | reactor | exact: no discharge below 102% of the harvest spec | 30 | discharge |
 | `purity` | 8 | reactor | learned: harvest titer if the action is held ≥ 101% of spec | 1 | clock, LF, C5 |
 | `heat` | 9 | plant | learned: smooth peak of the 10 h heat-load profile ≤ 95% of the cap | 30 | clock, LF, C5 |
 
 - **L1, margins.** The exact heads are the plant's own mass-balance and titer
   arithmetic in torch. The learned heads come from KineticNet, which reads
-  one reactor at a time (`policy/apn_kinetic.pth`, 0.144M parameters). It
+  one reactor at a time (`policy/apn_kinetic.pth`, 0.149M parameters). For
+  the run-out head it predicts each reactor's hourly discharge into the
+  tank. That output is masked by what the plant allows: only a reactor
+  unloading, or in fermentation within 40 credits of unload (20 h on the
+  fastest clock), discharges, and no more than its mass above the discharge
+  floor. The exact `storage_under` sees one hold. The run-out head sees the
+  tank running dry early enough that speeding a batch into unload can still
+  refill it. It
   is trained offline on vectorized-plant rollouts (`python -m
   metarl.apn.data`, then `python -m metarl.apn.train`; `python -m metarl
   train_apn` runs both, and training an arm runs them when the checkpoint is
-  missing). Without it the APN runs its exact heads only, as Safe PPO does.
+  missing or predates a head, regenerating a dataset without the discharge
+  profile). Without it the APN runs its exact heads only, as Safe PPO does.
 - **L2, projection.** A closed-form, priority-weighted minimum-norm step on
   the short heads (three re-linearisations), then two passes on the
   containment heads (1, 2, 3) alone. Stage-locked dimensions never move, but
@@ -301,16 +310,20 @@ PPO's settings:
   evaluation runs the APN the policy was trained against. `meta`'s warm
   start loads `saferl`'s.
 
-`python -m metarl.apn.validate` on this plant, with Fermentation-PPO's
-trained KineticNet (the plants are identical), passes every check:
+`python -m metarl.apn.validate` on this plant, with the KineticNet that has
+the run-out head (`policy/apn_kinetic.pth` of 2026-11-28), passes every
+check:
 - **Exact heads.** p99 mass error 1.3e-7 of Mmax.
-- **Learned heads.** On 20k fresh pairs: heat R² 0.994, harvest-titer MAE
-  0.12 g/L, purity sign 0.996.
+- **Learned heads.** On 20k fresh pairs: heat R² 0.993, harvest-titer MAE
+  0.13 g/L, purity sign 0.996, cumulative discharge R² 1.000 (MAE of the
+  20 h total 0.01 t).
 - **Projection.** On 720 plant states with aggressive actions, an action
   the APN certifies violates reactor or storage overflow in 0% of cases,
-  the heat cap in 0.15% and purity in 0.13%.
-- **Safety gradient.** One step raises 85% of violated margins.
-- **Latency.** p50 21 ms per projected step on the CPU. An already-safe
+  the heat cap in 0.15% and purity in 0.13%. The run-out head is checked on
+  the same states with the tank lowered to 6–45 t, where raw actions run it
+  dry within 20 h in 45% of cases: a certified action does in 0.24%.
+- **Safety gradient.** One step raises 86% of violated margins.
+- **Latency.** p50 9 ms per projected step on the CPU. An already-safe
   action costs one forward pass.
 
 Safe PPO's state estimator (`safety/estimator.py`) is not ported. It
@@ -372,10 +385,10 @@ Against Safe PPO (`../Fermentation-PPO/agents/networks.py`), parameters:
 | per-reactor history (GRU 2 × 256, attention 64 × 4, skip 128) | 0.869M | 0.869M | 0.869M (frozen) |
 | policy head | 384 → 128 → 4: 0.050M | 3 × 256 FiLM residual trunk: 0.248M | 0.248M |
 | value | 384 → 128 → 1 per reactor: 0.050M | twin token-mixer Q, 3 × 1024 trunks: 9.548M | 9.548M |
-| APN learned heads | KineticNet (purity, heat heads): 0.144M | the same, refined on `saferl`'s states: 0.144M | the same, from `saferl`'s: 0.144M |
+| APN learned heads | KineticNet (purity, heat, run-out heads): 0.149M | the same, refined on `saferl`'s states: 0.149M | the same, from `saferl`'s: 0.149M |
 | inference | — | — | encoder 0.125M, gate 0.018M, aux and fault-kind heads 0.040M |
 | acting (policy + inference) | 0.919M | 1.117M | 1.259M |
-| trained, in all | 1.112M | 10.809M | 10.991M |
+| trained, in all | 1.117M | 10.814M | 10.996M |
 
 The policy side matches Safe PPO's: the same history module on the same
 28-channel rows, with a wider head because z modulates it. The token width
@@ -556,7 +569,9 @@ it to selection, not the agent:
 The fixes are `SELECT_SMOOTH_CHECKS` and `META_MIN_ACTOR_ITERS` (training,
 both arms and `five_reactor`), and `PLANT_EVAL_CHECKPOINT=final`, which
 evaluates the final checkpoint instead of the selected one. No network,
-observation or reward changed, so the `policy/` checkpoints stay valid.
+observation or reward changed, so this fix alone kept the `policy/`
+checkpoints valid. The APN's storage run-out head did not: every agent was
+retrained after it.
 
 Figures (`results/plot/[tag]/`), all meta vs saferl: **`compare_tiers`**
 (per tier T1–T3, pooled over its scenarios: the net-production Π gain, the

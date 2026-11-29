@@ -431,6 +431,11 @@ with these plant-specific settings:
 - `EARLY_STOP_PATIENCE = 50` checks (500 iterations;
   `PLANT_EARLY_STOP_PATIENCE` overrides it). At 30, `saferl` stopped ~12%
   short of its previous held-out output.
+- Selection and early stopping rank a check by the mean score of the last
+  `SELECT_SMOOTH_CHECKS = 5` selectable checks, and a warm-started arm does
+  not stop on a plateau within `META_MIN_ACTOR_ITERS = 1000` iterations of
+  its actor warm-up (`PLANT_META_MIN_ACTOR_ITERS`). See "Why the tie
+  persisted on this plant" below.
 - Training episodes run in the held-out worker pool while the GPU updates
   (`COLLECT_IN_WORKERS`): each iteration's episodes use the weights from
   before its updates and enter the replay after them. The task and fault
@@ -521,6 +526,37 @@ through the overflow penalty, and the gate opens 0.05–0.2 there. Selection
 picked iteration 590 on one high 10-task undisturbed ethanol reading, which
 also stopped training early; the final checkpoint (≈1090) is better on the
 faults (5 wins at 590).
+
+### Why the tie persisted on this plant, and the selection fix
+
+The 810-iteration run on this plant (shared shield) tied `saferl` in every
+tier: 0 / 0 burden wins in T1 and T3, 1 / 1 in T2, ±1% on B and Π. Its latent
+gate failed on the actor (d|a|/d|z| 0.003), although the encoder passed
+(SNR 2.5–5.2) and the gate opened 0.7–1.0 after onset. The probes traced
+it to selection, not the agent:
+
+- **The evaluated actor was ten iterations old.** The held-out score
+  scattered 1.23% (SD) over the 51 checks after the warm-up with lag-1
+  autocorrelation −0.22, so the single best check was a noise peak at
+  iteration 310, right after the actor unlocked at 300. Its FiLM gains were
+  1/4 of the final checkpoint's.
+- **The same peak stopped training.** Nothing beat it within the patience,
+  so the run ended at 810 of 4000 iterations, after 510 actor iterations.
+- **The final checkpoint does use z.** After a leak, its z moves the actor's
+  free actions by 0.14 against z = 0 (`meta_best`: 0.05). On the free
+  dimensions its d|a|/d|z| is 0.021 (passes 0.01), against 0.006 for
+  `meta_best`, and a swapped z cost it 7.7% on-spec ethanol (2 tasks,
+  not significant).
+- **The probe diluted the actor's response.** It averaged the executed
+  action over all twelve dimensions, and the stage-locked ones never move.
+  `actor_z_sensitivity` and the gate's prior-scale probe now read the
+  actor's own action on the free dimensions. The executed-action number is
+  still logged (`action_sens_prior_scale_executed`).
+
+The fixes are `SELECT_SMOOTH_CHECKS` and `META_MIN_ACTOR_ITERS` (training,
+both arms and `five_reactor`), and `PLANT_EVAL_CHECKPOINT=final`, which
+evaluates the final checkpoint instead of the selected one. No network,
+observation or reward changed, so the `policy/` checkpoints stay valid.
 
 Figures (`results/plot/[tag]/`), all meta vs saferl: **`compare_tiers`**
 (per tier T1–T3, pooled over its scenarios: the net-production Π gain, the
@@ -651,6 +687,8 @@ $env:PLANT_SEED=1; $env:PLANT_RUN_TAG="seed1"; python -m metarl all
 | `PLANT_EVAL_EPISODES` | evaluation tasks per scenario (default 100) |
 | `PLANT_EVAL_WORKERS` | evaluation worker processes (default: every logical CPU); `0` or `1` runs in-process |
 | `PLANT_EARLY_STOP_PATIENCE` | early-stop patience in held-out checks (default 50) |
+| `PLANT_META_MIN_ACTOR_ITERS` | iterations after the actor warm-up before a warm-started arm may stop on a plateau (default 1000) |
+| `PLANT_EVAL_CHECKPOINT` | `best` (default) or `final`: the checkpoint evaluation, the latent gate and the ablation load |
 | `PLANT_DEVICE` | force the training device, e.g. `cpu` |
 | `PLANT_VERBOSE_PBAR` | `1` adds losses and latent diagnostics to the progress bar |
 

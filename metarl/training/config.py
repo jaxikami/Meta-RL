@@ -58,6 +58,12 @@ EVAL_WORKERS = int(os.environ.get("PLANT_EVAL_WORKERS", os.cpu_count() or 1))
 # vanished. The comparison was measuring the shield, not the actor.
 EVAL_SHARED_SHIELD = os.environ.get("PLANT_EVAL_SHARED_SHIELD", "saferl")
 EVAL_SHARED_SHIELD = None if EVAL_SHARED_SHIELD == "none" else EVAL_SHARED_SHIELD
+# Which checkpoint evaluation, the latent gate and the ablation load: "best"
+# (the selected check, falling back to the final one) or "final".
+EVAL_CHECKPOINT = os.environ.get("PLANT_EVAL_CHECKPOINT", "best")
+if EVAL_CHECKPOINT not in ("best", "final"):
+    raise ValueError(f"PLANT_EVAL_CHECKPOINT must be 'best' or 'final', "
+                     f"got {EVAL_CHECKPOINT!r}")
 
 # ─── Held-out deterministic evaluation (checkpoint selection + early stop) ────
 HELDOUT_EVAL_EVERY = 10
@@ -335,6 +341,7 @@ DEPTH_CONSTRAINTS = (1, 2, 3, 4, 7, 8, 9)
 # ─── Latent-informativeness gate ─────────────────────────────────────────────
 Z_INFORM_MIN_SNR = 1.0
 Z_INFORM_MIN_ACTION_DELTA = 1e-3
+# Per unit z, on the actor's free action dimensions (actor_z_sensitivity).
 Z_INFORM_MIN_PRIOR_SENS = 1e-2
 Z_INFORM_MIN_METRIC_SPREAD = 0.05
 Z_INFORM_EPISODES = 12
@@ -385,6 +392,19 @@ SELECT_MAX_WORST_VIOL = 12.0
 SELECT_TAIL_FRAC = 0.2
 SELECT_MAX_TAIL_VIOL = 10.0
 SELECT_VIOL_WEIGHT = 1.0
+# Selection and early stopping rank a check by the mean score of the last
+# SELECT_SMOOTH_CHECKS selectable checks (actor-held ones excluded). In the
+# 810-iteration meta run the 51 checks after the warm-up scattered 1.23% (SD)
+# with lag-1 autocorrelation -0.22: noise, no trend. The single-check best was
+# iteration 310, ten iterations after the actor unlocked (FiLM gains 1/4 of the
+# final checkpoint's, z moving the free actions by 0.05 against 0.14 after a
+# leak), and that noise peak ran out the patience at 810 of 4000 iterations.
+# Over 5 checks the scatter is 0.45%. 1 restores single-check selection.
+SELECT_SMOOTH_CHECKS = 5
+# A warm-started arm does not stop on a plateau in its first
+# META_MIN_ACTOR_ITERS iterations after the actor warm-up (that run trained its
+# actor for 510). A divergence still stops it.
+META_MIN_ACTOR_ITERS = int(os.environ.get("PLANT_META_MIN_ACTOR_ITERS", 1000))
 # Panel branches that must pass the absolute gate on their own: the faults
 # that move an ONLINE measurement (reactor masses, the storage mass), so an
 # adaptive arm can avoid them.

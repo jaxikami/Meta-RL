@@ -2,6 +2,7 @@
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
+from collections import deque
 from dataclasses import dataclass, field
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
@@ -51,7 +52,8 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     META_ANCHOR_FAULT_DIMS, GATE_LOSS_WEIGHT,
                                     GATE_SHARPNESS, HOLD_PENALTY_WEIGHT,
                                     HOLD_MARGIN, HOLD_GATE_TARGET,
-                                    FINETUNE_FROM, COLLECT_IN_WORKERS)
+                                    FINETUNE_FROM, COLLECT_IN_WORKERS,
+                                    SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS)
 from metarl.training.arms import arm_paths, get_arm, _build_agent
 from metarl.training.early_stopping import EarlyStopper
 from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool,
@@ -173,7 +175,8 @@ LOG_KEYS = ("iter", "avg_reward", "avg_violations", "critic_loss",
             "heldout_gate_violations", "heldout_gate_viol_worst",
             "heldout_gate_viol_tail", "heldout_panel", "heldout_undisturbed_per_task",
             "heldout_regressions", "heldout_anchor_weight",
-            "heldout_anchor_kind_weights", "heldout_gate_late")
+            "heldout_anchor_kind_weights", "heldout_gate_late",
+            "heldout_score_smoothed")
 
 # Held-out results logged at every check, as "heldout_<key>".
 _HELDOUT_STATS = ("violations", "reward", "on_spec_ethanol", "score",
@@ -502,6 +505,11 @@ def _train(arm):
     stopper = _early_stopper()
 
     best = _Selection()
+    # The scores of the last selectable checks: selection and early stopping
+    # read their mean (SELECT_SMOOTH_CHECKS).
+    recent = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
+    min_stop_it = (actor_warmup + META_MIN_ACTOR_ITERS if spec.warm_start
+                   else 0)
     regress = []
     loaded_misses = None
     reward_hist, viol_hist = [], []
@@ -587,14 +595,21 @@ def _train(arm):
             # A check while the actor is held is the warm-start source's
             # policy (the run that picked iter 200 of 810 evaluated saferl's
             # actor, bit for bit), so only checks after it can be selected.
-            if not held and best.consider(ho, regress, it):
+            if not held:
+                recent.append(ho["score"])
+            ho_sel = (dict(ho, score=float(np.mean(recent))) if recent
+                      else ho)
+            log["heldout_score_smoothed"].append(ho_sel["score"])
+            if not held and best.consider(ho_sel, regress, it):
                 os.makedirs(POLICY_DIR, exist_ok=True)
                 agent.save(best_path)
 
         if stopper is not None and fresh and (it == 1 or not held):
             stop, reason = stopper.should_stop(
                 it, ho["reward"], ho["gate_violations"], ho["gate_viol_tail"],
-                ho["score"], extra_ok=not regress)
+                ho_sel["score"], extra_ok=not regress)
+            if stop and it < min_stop_it and reason.startswith("plateaued"):
+                stop = False
 
         if stats is not None:
             pstats = agent.proj_stats() if spec.apn else {
@@ -636,7 +651,7 @@ def _print_summary(spec, agent, best, ref_score, gate_skip, log, ho):
         gate_src = "undisturbed"
     print(f"[{label}] best held-out ({gate_src} gate): violations={best.viol:.2f} "
           f"worst-episode={best.worst:.1f} on-spec ethanol={best.eth:.3e} "
-          f"plant score={best.score:.4e}"
+          f"plant score ({SELECT_SMOOTH_CHECKS}-check mean)={best.score:.4e}"
           + (f" panel violations={best.panel_viol:.2f}" if spec.multitask else "")
           + f" at iter {best.iteration}")
     if ref_score is not None:

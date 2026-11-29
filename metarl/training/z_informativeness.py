@@ -87,6 +87,22 @@ def _actions_under_z(agent, states, z_vec, gate=None):
         agent.gate_override = prev_gate
 
 
+def _free_dims(agent, states):
+    """Each observation's stage mask [n, action_dim] (1: the dimension is free)."""
+    obs = torch.as_tensor(np.asarray(states, dtype=np.float32),
+                          device=agent.z.device)
+    with torch.no_grad():
+        mask = agent._stage_mask(obs)
+    return (np.ones((len(states), agent.action_dim)) if mask is None
+            else mask.cpu().numpy())
+
+
+def _free_gap(a1, a2, free):
+    """Mean |a1 - a2| over the free dimensions only."""
+    n = float(free.sum())
+    return float((np.abs(a1 - a2) * free).sum() / n) if n > 0 else float("nan")
+
+
 def actor_z_sensitivity(agent, task, n_states=Z_INFORM_PROBE_STATES, seed=0):
     """d|a|/d|z|: how far the actor's action moves per unit change of z.
 
@@ -94,6 +110,11 @@ def actor_z_sensitivity(agent, task, n_states=Z_INFORM_PROBE_STATES, seed=0):
     environment, so no evaluated arm's duals move) under two prior draws of
     z with the gate forced open. Encoder separability alone passed a meta
     arm whose FiLM weights were exactly 0, since z was separable and unread.
+
+    The gap is the actor's own action (before the mask and the APN) on the
+    stage's free dimensions. Averaged over all twelve executed dimensions,
+    the stage-locked ones (which no input moves) diluted it: the 810-iteration
+    meta checkpoint read 0.008 that way and 0.032 on the free ones.
     """
     env = make_arm_env(ARMS["meta"])
     m = _z_rollout(env, agent, task, None, z_mode="mean", keep_states=True)
@@ -103,11 +124,11 @@ def actor_z_sensitivity(agent, task, n_states=Z_INFORM_PROBE_STATES, seed=0):
     for s in states:
         z1 = rng.standard_normal(agent._z_dim).astype(np.float32)
         z2 = rng.standard_normal(agent._z_dim).astype(np.float32)
-        a1, _ = _actions_under_z(agent, [s], z1, gate=1.0)
-        a2, _ = _actions_under_z(agent, [s], z2, gate=1.0)
-        sens.append(float(np.mean(np.abs(a1 - a2)))
+        _, r1 = _actions_under_z(agent, [s], z1, gate=1.0)
+        _, r2 = _actions_under_z(agent, [s], z2, gate=1.0)
+        sens.append(_free_gap(r1, r2, _free_dims(agent, [s]))
                     / max(float(np.mean(np.abs(z1 - z2))), 1e-12))
-    return float(np.mean(sens)) if sens else float("nan")
+    return float(np.nanmean(sens)) if sens else float("nan")
 
 
 def z_informativeness(episodes=None):
@@ -159,7 +180,7 @@ def z_informativeness(episodes=None):
         gated = agent.adapt_gate
 
         def action_probes(after):
-            d_safe, d_raw, d_zero, dz, sens = [], [], [], [], []
+            d_safe, d_raw, d_zero, dz, sens, sens_exec = [], [], [], [], [], []
             rng = np.random.default_rng(0)
             for i, m in enumerate(matched):
                 states = _probe_states(m["states"], m["times"], onset, after,
@@ -176,17 +197,22 @@ def z_informativeness(episodes=None):
                 d_raw.append(float(np.mean(np.abs(r_own - r_oth))))
                 d_zero.append(float(np.mean(np.abs(a_own - a_zero))))
                 dz.append(float(np.mean(np.abs(z_mus[i] - z_mus[swap[i]]))))
-                a1, _ = _actions_under_z(agent, states, z1, gate=1.0)
-                a2, _ = _actions_under_z(agent, states, z2, gate=1.0)
+                a1, r1 = _actions_under_z(agent, states, z1, gate=1.0)
+                a2, r2 = _actions_under_z(agent, states, z2, gate=1.0)
                 denom = float(np.mean(np.abs(z1 - z2)))
                 if denom > 0:
-                    sens.append(float(np.mean(np.abs(a1 - a2))) / denom)
+                    # The actor's own action on the free dimensions
+                    # (actor_z_sensitivity), and the executed one on all.
+                    sens.append(_free_gap(r1, r2, _free_dims(agent, states))
+                                / denom)
+                    sens_exec.append(float(np.mean(np.abs(a1 - a2))) / denom)
 
             def mean(xs):
                 return float(np.mean(xs)) if xs else float("nan")
             return {"safe": mean(d_safe), "raw": mean(d_raw),
                     "zero": mean(d_zero), "dz": mean(dz),
-                    "prior_sens": mean(sens)}
+                    "prior_sens": mean(sens),
+                    "prior_sens_executed": mean(sens_exec)}
 
         post, pre = action_probes(True), action_probes(False)
         act_d_safe = post["safe"]
@@ -257,6 +283,7 @@ def z_informativeness(episodes=None):
             "action_delta_zero_safe": post["zero"],
             "swap_latent_distance": post["dz"],
             "action_sens_prior_scale": prior_sens,
+            "action_sens_prior_scale_executed": post["prior_sens_executed"],
             "action_delta_swapped_safe_pre_onset": pre["safe"],
             "action_sens_prior_scale_pre_onset": pre["prior_sens"],
             "viol_sd_across_tasks": v_spread,

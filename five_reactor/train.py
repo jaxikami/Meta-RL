@@ -11,6 +11,7 @@ selected on.
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
+from collections import deque
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
@@ -44,7 +45,8 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     META_BATCH, META_COLLECT_EPISODES_PER_ITER,
                                     META_ITERATIONS, META_KL_LAMBDA, MIN_BUFFER,
                                     N_TRAIN_TASKS, POLICY_DIR, SEED,
-                                    UPDATES_PER_ITER, WARMUP_EPISODES_PER_TASK)
+                                    SELECT_SMOOTH_CHECKS, UPDATES_PER_ITER,
+                                    WARMUP_EPISODES_PER_TASK)
 from metarl.training.early_stopping import EarlyStopper
 from metarl.training.heldout import _score_rows, violation_price
 from metarl.training.logs import _write_log
@@ -173,6 +175,7 @@ def _early_stopper():
 def _new_log():
     log = {k: [] for k in ("iter", "avg_reward", "avg_violations",
                            *UPDATE_STATS, "heldout_iter", "heldout_panel",
+                           "heldout_score_smoothed",
                            *(f"heldout_{k}" for k in HELDOUT_STATS))}
     log.update(arm=SPEC.name, config=SPEC.summary(),
                change={"kind": CHANGE_KIND, "mean": CHANGE_MEAN,
@@ -215,6 +218,9 @@ def train(iterations=None):
         [t for t in range(N_TRAIN_TASKS) for _ in range(WARMUP_EPISODES_PER_TASK)]))
     stopper = _early_stopper()
     best = Selection()
+    # Selection and early stopping read the mean score of the last checks
+    # (the parent study's SELECT_SMOOTH_CHECKS).
+    recent = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
     final_path, best_path = arm_paths(spec)
     reward_hist, viol_hist = [], []
     ho = {"violations": float("nan"), "viol_worst": float("nan"),
@@ -259,13 +265,16 @@ def train(iterations=None):
             log["heldout_panel"].append(ho["panel"])
             for k in HELDOUT_STATS:
                 log[f"heldout_{k}"].append(ho[k])
-            if best.consider(ho, it):
+            recent.append(ho["score"])
+            ho_sel = dict(ho, score=float(np.mean(recent)))
+            log["heldout_score_smoothed"].append(ho_sel["score"])
+            if best.consider(ho_sel, it):
                 os.makedirs(POLICY_DIR, exist_ok=True)
                 agent.save(best_path)
             if stopper is not None:
                 stop, reason = stopper.should_stop(
                     it, ho["reward"], ho["violations"], ho["viol_worst"],
-                    ho["score"])
+                    ho_sel["score"])
 
         if stats is not None:
             log["iter"].append(it)

@@ -27,7 +27,7 @@ from metarl.training.config import (APN_PENALTY_WEIGHT, APN_SAFETY_GRAD_WEIGHT,
                                     META_EXPLORE_NOISE_BETA,
                                     META_TRAIN_GATE_OPEN, META_FAULT_CLS_WEIGHT,
                                     META_ENCODER_UPDATE_EVERY,
-                                    META_CRITIC_DETACH_Z)
+                                    META_CRITIC_DETACH_Z, EVAL_CHECKPOINT)
 
 
 class ArmSpec:
@@ -214,8 +214,10 @@ def arm_gated(arm):
 
 
 def _load_preferring_best(agent, best_path, final_path, label, strict=False):
-    """Load the best checkpoint if present, else the final one."""
-    for p in (best_path, final_path):
+    """Load the ``EVAL_CHECKPOINT`` checkpoint if present, else the other one."""
+    order = ((best_path, final_path) if EVAL_CHECKPOINT == "best"
+             else (final_path, best_path))
+    for p in order:
         if os.path.exists(p):
             try:
                 agent.load(p)

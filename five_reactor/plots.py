@@ -4,9 +4,11 @@
                           violations and the decoded draw's error
     change_response.png   Pi, burden B and the post-change feed and discharge
                           against m (the sweep), adaptive vs frozen z, the
-                          training support shaded and the wide draws' density
-    change_inference.png  decoded draw against the true m on the wide draws,
-                          and the decoding error against hours since onset
+                          training support shaded and the densities of the
+                          parameter-uncertainty and structural-error draws
+    change_inference.png  decoded draw against the true m in both evaluation
+                          cases, and the decoding error against hours since
+                          onset
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -24,6 +26,9 @@ from five_reactor.config import (ARM, CHANGE_MEAN, CHANGE_TRAIN_SD, LOG_DIR,
                                  SUPPORT_SD)
 
 ADAPTIVE = "#2a78d6"
+# The two evaluation cases (evaluate.SCENARIOS[1:]): name, colour, label.
+CASES = (("parameter", "#2a78d6", "parameter uncertainty"),
+         ("structural", "#d6532a", "structural model error"))
 FROZEN = "#b4b3ad"
 SUPPORT = "#e9eef8"
 
@@ -104,11 +109,12 @@ def plot_eval():
         ax.set_title(title, fontsize=10)
         ax.set_xlabel("downstream draw after the change, m (× nominal)")
     if ev is not None:
-        wide = [d[1] for d in ev["draws"]]
         tw = axes[0].twinx()
-        tw.hist(wide, bins=20, color="#d6532a", alpha=0.18, zorder=0)
+        for j, (_, col, _lab) in enumerate(CASES, start=1):
+            tw.hist([d[j] for d in ev["draws"]], bins=20, color=col,
+                    alpha=0.18, zorder=0)
         tw.set_yticks([])
-        tw.set_ylabel("wide evaluation draws", fontsize=8, color="#d6532a")
+        tw.set_ylabel("evaluation draws", fontsize=8)
     axes[0].legend(fontsize=8, loc="lower left")
     fig.suptitle("meta5 against the change's magnitude (paired sweep on every "
                  "evaluation task, 95% CIs)", fontsize=11)
@@ -119,33 +125,29 @@ def plot_eval():
         return
     names = [b[0] for b in ev["branches"]]
     frozen = [b[2] for b in ev["branches"]]
-    k = next(j for j, (n, f) in enumerate(zip(names, frozen))
-             if n == "wide" and not f)
-    rows = [r[k] for r in ev["rows"]]
     fig, (ax_s, ax_t) = plt.subplots(1, 2, figsize=(12, 4.8))
     fig.patch.set_facecolor(PLOT_SURFACE)
     _style_ax(ax_s)
     _shade_support(ax_s)
-    m = np.array([r["m"] for r in rows])
-    dec = np.array([r["decoded"][-1] for r in rows])
-    inside = np.array([r["in_support"] for r in rows])
-    ax_s.scatter(m[inside], dec[inside], s=14, color=ADAPTIVE, label="in support")
-    ax_s.scatter(m[~inside], dec[~inside], s=14, color="#d6532a",
-                 label="outside support")
-    lim = (min(m.min(), dec.min()) - 0.05, max(m.max(), dec.max()) + 0.05)
-    ax_s.plot(lim, lim, color="#666", lw=0.8)
+    lo, hi = np.inf, -np.inf
+    for case, col, lab in CASES:
+        k = next(j for j, (n, f) in enumerate(zip(names, frozen))
+                 if n == case and not f)
+        m = np.array([r[k]["m"] for r in ev["rows"]])
+        dec = np.array([r[k]["decoded"][-1] for r in ev["rows"]])
+        ax_s.scatter(m, dec, s=14, color=col, label=lab)
+        lo, hi = min(lo, m.min(), dec.min()), max(hi, m.max(), dec.max())
+    ax_s.plot((lo - 0.05, hi + 0.05), (lo - 0.05, hi + 0.05), color="#666", lw=0.8)
     ax_s.set_xlabel("true m")
     ax_s.set_ylabel("aux head's decoded m at episode end")
-    ax_s.set_title("inference of the change (wide draws)", fontsize=10)
+    ax_s.set_title("inference of the change", fontsize=10)
     ax_s.legend(fontsize=8)
     _style_ax(ax_t)
     hours = summary["decode_after_h"]
     xt = np.arange(len(hours))
-    for key, col, lab in (("wide_in_support", ADAPTIVE, "in support"),
-                          ("wide_outside_support", "#d6532a", "outside support")):
-        if key in summary:
-            y = [d["mean"] for d in summary[key]["decode_mae"]]
-            ax_t.plot(xt, y, color=col, marker="o", lw=2, label=lab)
+    for case, col, lab in CASES:
+        y = [d["mean"] for d in summary[case]["decode_mae"]]
+        ax_t.plot(xt, y, color=col, marker="o", lw=2, label=lab)
     ax_t.set_xticks(xt, [f"+{h} h" if h != "end" else "end" for h in hours])
     ax_t.set_ylabel("mean |decoded m - m|")
     ax_t.set_title("decoding error after the onset", fontsize=10)

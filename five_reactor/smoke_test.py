@@ -73,17 +73,24 @@ def check_layout():
 
 
 def check_change():
-    from five_reactor.change import change_onset, change_schedule, sample_magnitude
-    from five_reactor.config import (CHANGE_EVAL_CLIP, CHANGE_EVAL_SD,
-                                     CHANGE_MEAN, CHANGE_TRAIN_CLIP,
+    from five_reactor.change import (change_onset, change_schedule,
+                                     sample_eval_magnitudes, sample_magnitude)
+    from five_reactor.config import (CHANGE_EVAL_SD_SCALE, CHANGE_MEAN,
+                                     CHANGE_STRUCT_OFFSET, CHANGE_TRAIN_CLIP,
                                      CHANGE_TRAIN_SD)
     rng = np.random.default_rng(0)
-    tr = np.array([sample_magnitude(rng, "train") for _ in range(20000)])
-    wd = np.array([sample_magnitude(rng, "eval") for _ in range(20000)])
+    tr = np.array([sample_magnitude(rng) for _ in range(20000)])
+    ev = np.array([sample_eval_magnitudes(rng) for _ in range(20000)])
     assert abs(tr.mean() - CHANGE_MEAN) < 0.005 and abs(tr.std() - CHANGE_TRAIN_SD) < 0.005
     assert tr.min() >= CHANGE_TRAIN_CLIP[0] and tr.max() <= CHANGE_TRAIN_CLIP[1]
-    assert abs(wd.std() - CHANGE_EVAL_SD) < 0.01
-    assert wd.min() >= CHANGE_EVAL_CLIP[0] and wd.max() <= CHANGE_EVAL_CLIP[1]
+    # Parameter uncertainty: the spread scaled by n ~ U(0.7, 1.3) (RMS ~1.01).
+    rms = np.sqrt(np.mean(np.square(np.linspace(*CHANGE_EVAL_SD_SCALE, 1001))))
+    assert abs(ev[:, 0].mean() - CHANGE_MEAN) < 0.005
+    assert abs(ev[:, 0].std() - rms * CHANGE_TRAIN_SD) < 0.005
+    half = 3 * CHANGE_EVAL_SD_SCALE[1] * CHANGE_TRAIN_SD
+    assert np.abs(ev[:, 0] - CHANGE_MEAN).max() <= half + 1e-12
+    # Structural error: the same draw, offset.
+    assert np.allclose(ev[:, 1] - ev[:, 0], CHANGE_STRUCT_OFFSET)
     assert change_onset(600) == 300
 
     m = 1.37
@@ -102,7 +109,8 @@ def check_change():
         drop[t] = (s0 - env.S_mass) / 5.0
     assert ctx[300] == 1.0 and ctx[305] == m, (ctx[300], ctx[305])
     assert np.isclose(drop[290], 1500.0) and np.isclose(drop[300], 1500.0 * m), (drop[290], drop[300])
-    print(f"  change: train SD {tr.std():.3f}, eval SD {wd.std():.3f}; the draw "
+    print(f"  change: train SD {tr.std():.3f}, parameter-uncertainty SD "
+          f"{ev[:, 0].std():.3f}, structural offset {CHANGE_STRUCT_OFFSET:+.2f}; the draw "
           f"steps to {m} x 1.5 t/h at hour 300")
 
 
@@ -150,7 +158,7 @@ def check_evaluation(agent):
     E.EVAL_SWEEP = (1.0, 1.6)
     env = make_env()
     task = sample_task(np.random.default_rng(9))
-    draw = (1.31, 1.72)
+    draw = (1.31, 1.27, 1.57)
     names = E.task_branches(draw)
     seen = {"fixed": [], "z_onset": None}
     real = agent.select_action
@@ -175,8 +183,8 @@ def check_evaluation(agent):
     z0 = seen["fixed"][0]
     assert seen["fixed"] and all(np.array_equal(z.numpy(), z0.numpy()) for z in seen["fixed"])
     summary = E.summarize([rows, rows], [draw, draw])
-    assert {"unchanged", "train", "wide", "sweep"} <= set(summary)
-    assert summary["wide"]["infer"]["score"]["n"] == 2
+    assert {"unchanged", *E.SCENARIOS, "sweep"} <= set(summary)
+    assert all(summary[sc]["infer"]["score"]["n"] == 2 for sc in E.SCENARIOS)
     os.makedirs(LOG_DIR, exist_ok=True)
     import json
     from metarl.training.logs import _json_default

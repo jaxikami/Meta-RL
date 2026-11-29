@@ -90,7 +90,7 @@ class _ChangeCollector(_Collector):
 
     def _draw(self, tid):
         task = self.draw_task(tid)
-        m = sample_magnitude(self.rng, "train")
+        m = sample_magnitude(self.rng)
         return (tid, task, change_schedule(m, int(self.env.max_steps)),
                 int(self.job_rng.integers(2 ** 31)))
 

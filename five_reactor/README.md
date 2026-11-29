@@ -44,16 +44,20 @@ processes inherit it.
 ## The known change
 
 At hour 300 of every 600 h episode, the tank's downstream draw steps to
-**m × 1.5 t/h** (the `downstream_rate` fault, a step, plant-wide). The kind
-and the onset are known; m is not.
+**m × 1.5 t/h** (the `downstream_rate` fault, a step, plant-wide). The kind,
+the onset and the distribution of m are known; the realized m is not.
 
 | | m | |
 |---|---|---|
-| training | N(1.30, 0.08), cut at ±3 SD | every training episode |
-| evaluation | N(1.30, 0.25), cut to [0.5, 2.1] | ~11% of draws fall below 1.0: the draw drops instead |
+| training (known) | N(1.30, 0.08), cut at ±3 SD | every training episode |
+| parameter uncertainty | N(1.30, n × 0.08), n ~ U(0.7, 1.3) per task, cut at ±3 SD | the known spread off by up to 30% |
+| structural model error | the parameter case's m + 0.30 | the known mean off by 3.75 training SDs (mean 1.60) |
 
-`five_reactor/config.py` holds all of these. Evaluation rows are *in
-support* when |m − 1.30| ≤ 2 × 0.08, and *outside* otherwise.
+The two evaluation cases share one standard-normal draw and one n per task,
+so they differ only by the offset. +0.30 puts the mean where the schedule
+tuned at 1.30 loses most of its post-change production (headroom table, m =
+1.60) while the plant can still serve the draw. `five_reactor/config.py`
+holds all of these. A row is *in support* when |m − 1.30| ≤ 2 × 0.08.
 
 Why the draw, and not, say, +40% heat release:
 - **It is observable.** The storage level is a channel and the agent knows its
@@ -110,9 +114,9 @@ recipe tuned on the unchanged plant is pace 0.75, target 0.80, drain below
   knowing m is worth ≤ 1.2%. Above about 1.45, the settings tuned on the
   mean (slow pace, low drain level) let the tank run dry. Retuning is worth
   12% at 1.45 and the whole production at 1.6 and beyond.
-- **What to expect from INFER:** near zero in support and below it, and
-  large on the wide draws' upper tail (P(m > 1.6) ≈ 11%). That tail lies
-  outside the training support (1.14–1.46).
+- **What to expect from INFER:** near zero under parameter uncertainty
+  (almost every draw is in the training support, 1.14–1.46), and large under
+  the structural model error, whose draws centre on 1.60.
 
 ## Training (`python -m five_reactor train`)
 
@@ -138,7 +142,8 @@ onset, and every branch continues from that snapshot:
 |---|---|
 | `unchanged` | 1.0 |
 | `train` | the task's training draw |
-| `wide` | the task's evaluation draw |
+| `parameter` | the task's parameter-uncertainty draw |
+| `structural` | the same draw + 0.30 |
 | `sweep@x` | x = 0.6, 0.7, …, 2.0 |
 
 - **Frozen branches.** Every changed branch also runs *frozen*: the same
@@ -149,14 +154,15 @@ onset, and every branch continues from that snapshot:
 - **Reported:** Π and B (`../docs/evaluation_metrics.md`), events by
   constraint, on-spec ethanol, flow-change wear, the post-change feed and
   discharge, and the decoded draw 25, 50 and 100 h after the onset and at
-  the end. The wide rows are also split in and outside the training support.
+  the end.
 
 The figures are written to `results/plot/`:
 - `training_curves.png`
 - `change_response.png`: Π, B, post-change feed and discharge against m,
-  adaptive vs frozen, with the support shaded and the wide draws' histogram.
-- `change_inference.png`: decoded against true m, and the decoding error
-  against time since the onset.
+  adaptive vs frozen, with the support shaded and both evaluation cases'
+  histograms.
+- `change_inference.png`: decoded against true m in both evaluation cases,
+  and the decoding error against time since the onset.
 
 ## How to run
 

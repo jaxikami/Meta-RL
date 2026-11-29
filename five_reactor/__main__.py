@@ -3,7 +3,8 @@
 Modes:
     calibrate   scripted-recipe checks of the plant and the change's headroom
     train       train meta5 (from scratch)
-    evaluate    evaluate meta5 on the training and the wide change distributions
+    evaluate    evaluate meta5 on the training change, parameter uncertainty
+                and structural model error
     plot        redraw the figures from the logs
     all         train -> evaluate
 

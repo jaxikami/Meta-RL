@@ -5,8 +5,8 @@ import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from five_reactor.config import (CHANGE_KIND, CHANGE_ONSET_FRAC, CHANGE_MEAN,
-                                 CHANGE_TRAIN_SD, CHANGE_EVAL_SD,
-                                 CHANGE_TRAIN_CLIP, CHANGE_EVAL_CLIP,
+                                 CHANGE_TRAIN_SD, CHANGE_TRAIN_CLIP,
+                                 CHANGE_EVAL_SD_SCALE, CHANGE_STRUCT_OFFSET,
                                  SUPPORT_SD)
 
 
@@ -15,11 +15,23 @@ def change_onset(horizon=600):
     return int(round(CHANGE_ONSET_FRAC * horizon))
 
 
-def sample_magnitude(rng, split="train"):
-    """One magnitude m ~ N(CHANGE_MEAN, sd), clipped, for ``split`` train or eval."""
-    sd, (lo, hi) = ((CHANGE_TRAIN_SD, CHANGE_TRAIN_CLIP) if split == "train"
-                    else (CHANGE_EVAL_SD, CHANGE_EVAL_CLIP))
-    return float(np.clip(rng.normal(CHANGE_MEAN, sd), lo, hi))
+def sample_magnitude(rng):
+    """One training magnitude m ~ N(CHANGE_MEAN, CHANGE_TRAIN_SD), clipped."""
+    return float(np.clip(rng.normal(CHANGE_MEAN, CHANGE_TRAIN_SD),
+                         *CHANGE_TRAIN_CLIP))
+
+
+def sample_eval_magnitudes(rng):
+    """One task's (parameter-uncertainty, structural-error) magnitudes.
+
+    Both share one standard-normal draw, cut at 3 SD like training's, and
+    one spread scale n ~ U(CHANGE_EVAL_SD_SCALE); the structural case adds
+    CHANGE_STRUCT_OFFSET to the parameter case's m.
+    """
+    eps = float(np.clip(rng.standard_normal(), -3.0, 3.0))
+    n = float(rng.uniform(*CHANGE_EVAL_SD_SCALE))
+    m = CHANGE_MEAN + n * CHANGE_TRAIN_SD * eps
+    return m, m + CHANGE_STRUCT_OFFSET
 
 
 def change_schedule(magnitude, horizon=600):

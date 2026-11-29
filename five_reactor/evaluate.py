@@ -5,8 +5,9 @@ each branch continues from that snapshot, so all of a task's branches share
 its first 300 h exactly. Per task:
 
     unchanged          no change (m = 1.0, ~4 training SDs below the mean)
-    train              m from the training distribution
-    wide               m from the evaluation distribution
+    train              m from the training distribution N(1.30, 0.08)
+    parameter          parameter uncertainty: m ~ N(1.30, n x 0.08), n ~ U(0.7, 1.3)
+    structural         structural model error: the parameter case's m + 0.30
     sweep@x            m = x for every x in EVAL_SWEEP
 
 Every changed branch also runs FROZEN: the same policy with its latent held
@@ -18,8 +19,8 @@ Reported for each: net production Pi and the violation burden B
 (docs/evaluation_metrics.md), violation events by constraint, on-spec
 ethanol, the flow-change wear (the reward's smoothing term) and the aux
 head's decoded draw against the true m, 25 / 50 / 100 h after the onset and
-at the end. The wide rows are also split by whether m lies in the training
-support (|m - mean| <= SUPPORT_SD training SDs).
+at the end. Each row records whether m lies in the training support
+(|m - mean| <= SUPPORT_SD training SDs).
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -44,21 +45,21 @@ from metarl.training.tasks import (make_arm_env, make_task_pool,
 from metarl.training.workers import RolloutPool, _worker_agent
 from five_reactor.arms import SPEC
 from five_reactor.change import (change_onset, change_schedule, in_support,
-                                 sample_magnitude)
+                                 sample_eval_magnitudes, sample_magnitude)
 from five_reactor.config import (ARM, EVAL_CHANGE_SEED, EVAL_EPISODES,
                                  EVAL_ID_SEED, EVAL_SWEEP, LOG_DIR)
 from five_reactor.train import decode_magnitude
 
 # Hours after the onset at which the decoded draw is read (and at the end).
 DECODE_AFTER_H = (25, 50, 100)
-SCENARIOS = ("train", "wide")
+SCENARIOS = ("train", "parameter", "structural")
 
 
 def eval_plan(n):
-    """The evaluation tasks and, per task, its (train, wide) magnitudes."""
+    """The evaluation tasks and, per task, its magnitudes in SCENARIOS order."""
     tasks = make_task_pool(n, seed=EVAL_ID_SEED)
     rng = np.random.default_rng(EVAL_CHANGE_SEED)
-    draws = [(sample_magnitude(rng, "train"), sample_magnitude(rng, "eval"))
+    draws = [(sample_magnitude(rng), *sample_eval_magnitudes(rng))
              for _ in range(n)]
     return tasks, draws
 
@@ -209,14 +210,7 @@ def summarize(per_task, draws):
 
     out = {"unchanged": _block(col("unchanged", False))}
     for sc in SCENARIOS:
-        a, f = col(sc, False), col(sc, True)
-        out[sc] = _block(a, f)
-        if sc == "wide":
-            for label, keep in (("in_support", True), ("outside_support", False)):
-                idx = [i for i, r in enumerate(a) if r["in_support"] == keep]
-                if idx:
-                    out[f"wide_{label}"] = _block([a[i] for i in idx],
-                                                  [f[i] for i in idx])
+        out[sc] = _block(col(sc, False), col(sc, True))
     out["sweep"] = {f"{x:g}": _block(col(f"sweep@{x:g}", False),
                                      col(f"sweep@{x:g}", True))
                     for x in EVAL_SWEEP}
@@ -231,10 +225,7 @@ def _fmt(b, k, scale=1.0):
 def print_summary(summary):
     print(f"\n{'=' * 78}\nMETA5 under the known change "
           f"(Pi, burden B, events; INFER = adaptive - frozen z, paired)\n{'=' * 78}")
-    for key in ("unchanged", "train", "wide", "wide_in_support",
-                "wide_outside_support"):
-        if key not in summary:
-            continue
+    for key in ("unchanged", *SCENARIOS):
         b = summary[key]
         line = (f"  {key:22s} n={b['score']['n']:3d}  Pi {_fmt(b, 'score', 1e7)}e7"
                 f"  B {b['burden']['mean']:.2f}  events {b['violations']['mean']:.1f}"

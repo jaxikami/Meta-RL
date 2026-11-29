@@ -183,3 +183,7 @@ scp -r zxiu@rorqual.alliancecan.ca:/lustre09/project/6001231/zxiu/Meta-RL/result
 ```powershell
 scp -r zxiu@rorqual.alliancecan.ca:/lustre09/project/6001231/zxiu/Meta-RL/five_reactor/results "C:\Work Env\Research Related\Meta-RL\five_reactor\"
 ```
+
+Memory requests are written in M, as the GiB size plus 64 M (`--mem=12352M`
+for 12 GiB). A request in G, or in M that is an exact multiple of 1024,
+makes `sbatch` print a "likely submitted as 12.0G" note.

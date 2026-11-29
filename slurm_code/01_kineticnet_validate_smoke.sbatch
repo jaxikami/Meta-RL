@@ -12,7 +12,7 @@
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=16G
 #SBATCH --time=03:00:00
-#SBATCH --output=%x-%j.out
+#SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh
 workers 12
 banner

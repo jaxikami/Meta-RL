@@ -11,7 +11,7 @@
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=16G
 #SBATCH --time=09:45:00
-#SBATCH --output=%x-%A_%a.out
+#SBATCH --output=slurm_logs/%x-%A_%a.out
 source slurm_code/env.sh
 source slurm_code/ablation.sh
 workers 12

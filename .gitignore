@@ -21,3 +21,7 @@ am_plot/
 # The five-reactor sub-study's outputs.
 five_reactor/policy/
 five_reactor/results/
+
+# Slurm job logs (slurm_code/).
+slurm_logs/
+*.out

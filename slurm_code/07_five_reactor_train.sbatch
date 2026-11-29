@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=16G
 #SBATCH --time=09:30:00
-#SBATCH --output=%x-%j.out
+#SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh
 # Five reactors make each replay row ~5/3 as large (a full buffer ~3 GB), so
 # fewer workers than the three-reactor jobs.

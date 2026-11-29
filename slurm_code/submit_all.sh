@@ -9,6 +9,9 @@
 set -euo pipefail
 : "${SBATCH_ACCOUNT:?first: export SBATCH_ACCOUNT=def-yourpi}"
 cd "$(dirname "$0")/.."
+# Every job logs to slurm_logs/; Slurm does not create it, and a job whose log
+# folder is missing fails without a log.
+mkdir -p slurm_logs
 sub() { sbatch --parsable "$@"; }
 
 j1=$(sub slurm_code/01_kineticnet_validate_smoke.sbatch)

@@ -24,7 +24,7 @@ These jobs produce every result the manuscript reports:
 
 | manuscript | steps | output |
 |---|---|---|
-| APN heads, accuracy and certificates (architecture, Table of heads) | 1 | step 1's `.out`, `am_plot/am_validation.png` |
+| APN heads, accuracy and certificates (architecture, Table of heads) | 1 | step 1's log in `slurm_logs/`, `am_plot/am_validation.png` |
 | Case study 1: CERL vs meta-RL on T1a, T1b, T2, T3 | 2, 3, 4 | `results/log/runout/eval_summary.json`, `results/plot/runout/` |
 | Case study 1: detection (gate, decoded parameters, latent z) | 5 | `results/log/runout/z_informativeness.json` |
 | Case study 2: choice of the structural error ΔC (scripted recipes) | 6 | `five_reactor/results/log/runout/calibration.json` |
@@ -47,41 +47,48 @@ train for at most 8.5 h, since each then evaluates its run (46 scenarios x
 100 tasks in the worker pool, minutes) inside a 9.75 h limit. Shared settings are in `env.sh` and
 `ablation.sh`.
 
-## 1. Copy the code to Rorqual
+## 1. Get the code onto Rorqual
 
-Compute nodes have no internet, and `policy/` is gitignored. From the repository
-root on Windows, in PowerShell:
-
-```powershell
-tar -czf ..\metarl_rorqual.tar.gz --exclude=.git --exclude=results --exclude=am_plot --exclude=manuscript --exclude=__pycache__ .
-```
+The repository lives at `/lustre09/project/6001231/zxiu/Meta-RL`. Push from
+your PC first, then pull there (from a login node: compute nodes have no
+internet):
 
 ```powershell
-scp ..\metarl_rorqual.tar.gz <user>@rorqual.alliancecan.ca:scratch/
+git -C "C:\Work Env\Research Related\Meta-RL" push origin main
 ```
-
-Then on Rorqual:
 
 ```bash
-mkdir -p ~/scratch/Meta-RL && tar xzf ~/scratch/metarl_rorqual.tar.gz -C ~/scratch/Meta-RL && cd ~/scratch/Meta-RL
+cd /lustre09/project/6001231/zxiu/Meta-RL && git pull
 ```
+
+Never pull while jobs are running: their worker processes re-import the code
+when they start. `policy/` is gitignored, so KineticNet does not come with the
+pull; step 1 retrains it when it is missing or stale.
+
+The smoke test compares the ported files with `../Fermentation-PPO` when that
+checkout exists. An out-of-date checkout fails the comparison and stops step 1,
+so either keep it pulled or leave it out (the check is then skipped).
 
 ## 2. Run the steps in order
 
-Run them from the repository root. Step 0 runs once, on the login node:
+Run them from the repository root. Step 0 runs once, on the login node (it
+builds `~/venvs/metarl`; skip it if that already exists):
 
 ```bash
 bash slurm_code/00_setup_env.sh
 ```
 
 ```bash
-export SBATCH_ACCOUNT=def-<your PI>
+export SBATCH_ACCOUNT=def-laricard
 ```
 
-Then submit each step once the steps it needs have finished, for example
-`sbatch slurm_code/01_kineticnet_validate_smoke.sbatch`. Or submit everything
-at once, chained by dependencies, with `bash slurm_code/submit_all.sh`
-(`ABLATION=0` leaves out steps 9–12, `LAYERS=0` only step 11).
+Submit with the account's base name: Slurm adds `_cpu` or `_gpu` itself.
+Submit everything at once, chained by dependencies, with
+`bash slurm_code/submit_all.sh` (`ABLATION=0` leaves out steps 9–12, `LAYERS=0`
+only step 11). Or submit each step once the steps it needs have finished, for
+example `sbatch slurm_code/01_kineticnet_validate_smoke.sbatch`, after
+`mkdir -p slurm_logs` once: every job writes its log there, and Slurm does not
+create the folder (a job without it fails with no log).
 
 | step | script | runs | needs | resources, limit |
 |---|---|---|---|---|
@@ -121,9 +128,10 @@ jobs).
 
 ## 3. Check each job
 
-- Each `.out` file ends with `step N done`, and Slurm's `seff <jobid>`
-  reports its peak memory (MaxRSS).
-- `grep "time budget" *.out` lists runs the budget stopped. Such a run is saved
+- Each log in `slurm_logs/` ends with `step N done`, and Slurm's
+  `seff <jobid>` reports its peak memory (MaxRSS). To see every last line:
+  `for f in slurm_logs/*.out; do echo "$f: $(tail -1 "$f")"; done`.
+- `grep -l "time budget" slurm_logs/*.out` lists runs the budget stopped. Such a run is saved
   and usable, but it ended early, and its log records `stop_reason`. For meta
   and the warm-started ablation variants, check that the last held-out check
   is past iteration 1,300.
@@ -143,5 +151,15 @@ change it) and `ablation`:
 - `five_reactor/policy/runout/` and `five_reactor/results/`: the five-reactor
   study.
 - `am_plot/am_validation.png`: the APN validation figure.
+- `slurm_logs/`: the job logs (step 1's holds the APN validation numbers).
 
-`$SCRATCH` is purged over time, so copy these back soon after the jobs end.
+From PowerShell on your PC (`policy/` is 1–2 GB; the manuscript needs only the
+rest):
+
+```powershell
+scp -r zxiu@rorqual.alliancecan.ca:/lustre09/project/6001231/zxiu/Meta-RL/results zxiu@rorqual.alliancecan.ca:/lustre09/project/6001231/zxiu/Meta-RL/am_plot zxiu@rorqual.alliancecan.ca:/lustre09/project/6001231/zxiu/Meta-RL/slurm_logs "C:\Work Env\Research Related\Meta-RL\"
+```
+
+```powershell
+scp -r zxiu@rorqual.alliancecan.ca:/lustre09/project/6001231/zxiu/Meta-RL/five_reactor/results "C:\Work Env\Research Related\Meta-RL\five_reactor\"
+```

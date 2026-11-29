@@ -31,7 +31,7 @@ from metarl.env.config import (FIVE_REACTOR_MMAX, N_REACTORS, R_MASS, R_STAGE,
                                REACTOR_FLOW_SCALE, nominal_task, sample_task)
 from metarl.env.layout import (STORAGE_CHANNEL, reactor_channel,
                                apply_stage_mask_np)
-from metarl.training.config import DEPTH_CONSTRAINTS
+from metarl.training.config import DEPTH_CONSTRAINTS, EVAL_WORKERS
 from metarl.training.metrics import net_production, violation_burden
 from metarl.training.tasks import apply_fault_schedule, make_env
 from five_reactor.change import change_onset, change_schedule
@@ -230,7 +230,7 @@ def calibrate():
     print(f"[calibrate] headroom of retuning the recipe on m "
           f"({len(GRID)} settings x {len(MAGNITUDES)} magnitudes x "
           f"{N_TASKS} tasks)")
-    out["headroom"] = headroom()
+    out["headroom"] = headroom(EVAL_WORKERS)
     os.makedirs(LOG_DIR, exist_ok=True)
     path = os.path.join(LOG_DIR, "calibration.json")
     with open(path, "w") as f:

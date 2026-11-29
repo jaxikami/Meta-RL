@@ -704,12 +704,19 @@ $env:PLANT_SEED=1; $env:PLANT_RUN_TAG="seed1"; python -m metarl all
 | `PLANT_EARLY_STOP_PATIENCE` | early-stop patience in held-out checks (default 50) |
 | `PLANT_META_MIN_ACTOR_ITERS` | iterations after the actor warm-up before a warm-started arm may stop on a plateau (default 1000) |
 | `PLANT_EVAL_CHECKPOINT` | `best` (default) or `final`: the checkpoint evaluation, the latent gate and the ablation load |
+| `PLANT_TIME_BUDGET_H` | wall-clock hours after which training stops itself, saving as on an early stop (default 0: none); the log records `stop_reason` |
+| `PLANT_GPU_MEM_GB` | cap on the training process's GPU memory in GiB (default 0: none) |
+| `PLANT_APN_WORKERS` | labelling processes for KineticNet's dataset (default: every logical CPU) |
 | `PLANT_DEVICE` | force the training device, e.g. `cpu` |
 | `PLANT_VERBOSE_PBAR` | `1` adds losses and latent diagnostics to the progress bar |
 
 Outputs: `policy/[tag]/<arm>.pth` and `<arm>_best.pth`; `results/log/[tag]/`
 (`<arm>_log.json`, `eval.json`, `eval_summary.json`, `z_informativeness.json`);
 `results/plot/[tag]/`.
+
+On Rorqual (Slurm), `slurm_code/` holds every run behind the manuscript as
+numbered jobs, each under 10 h and within 16 GB of RAM and of GPU memory. Its
+README gives the order.
 
 ## Requirements
 

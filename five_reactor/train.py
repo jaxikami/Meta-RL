@@ -11,6 +11,7 @@ selected on.
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
+import time
 from collections import deque
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
@@ -47,7 +48,7 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     N_TRAIN_TASKS, POLICY_DIR, SEED,
                                     SELECT_SMOOTH_CHECKS, UPDATES_PER_ITER,
                                     WARMUP_EPISODES_PER_TASK)
-from metarl.training.early_stopping import EarlyStopper
+from metarl.training.early_stopping import EarlyStopper, time_budget_stop
 from metarl.training.heldout import _score_rows, violation_price
 from metarl.training.logs import _write_log
 from metarl.training.metrics import latent_separability
@@ -190,6 +191,7 @@ def train(iterations=None):
     Args:
         iterations: Override META_ITERATIONS (the smoke test runs a few).
     """
+    t_start = time.monotonic()
     spec = SPEC
     n_iters = META_ITERATIONS if iterations is None else int(iterations)
     seed_everything(SEED)
@@ -275,6 +277,9 @@ def train(iterations=None):
                 stop, reason = stopper.should_stop(
                     it, ho["reward"], ho["violations"], ho["viol_worst"],
                     ho_sel["score"])
+        if not stop:
+            reason = time_budget_stop(t_start)
+            stop = bool(reason)
 
         if stats is not None:
             log["iter"].append(it)
@@ -296,6 +301,7 @@ def train(iterations=None):
             _write_log(log, spec.label)
         if stop:
             print(f"\n[early stop] {reason}")
+            log["stop_reason"] = reason
             break
 
     if workers is not None:

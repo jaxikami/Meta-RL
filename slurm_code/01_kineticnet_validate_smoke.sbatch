@@ -1,0 +1,37 @@
+#!/bin/bash
+# Step 1 (CPU, under an hour):
+#   1. delete every output trained before the storage run-out head
+#      (slurm_code/remove_stale.py; current outputs stay, so re-running this
+#      step is safe);
+#   2. make sure the APN's KineticNet is current (retrained only if not);
+#   3. validate the whole APN against the plant: the head accuracies and
+#      certificates the manuscript reports, and am_plot/am_validation.png;
+#   4. run both smoke tests, so a broken environment stops the chain before
+#      it spends GPU hours.
+#SBATCH --job-name=metarl-01-apn-smoke
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=16G
+#SBATCH --time=03:00:00
+#SBATCH --output=%x-%j.out
+source slurm_code/env.sh
+workers 12
+banner
+
+python slurm_code/remove_stale.py
+
+if kinetic_current; then
+    echo "policy/apn_kinetic.pth is current: not retraining it"
+else
+    echo "policy/apn_kinetic.pth is missing or stale: generating its data and training it"
+    python -m metarl train_apn
+    kinetic_current
+fi
+
+# A failed check is reported, not fatal: training does not depend on it.
+python -c "import sys; from metarl.apn.validate import run_validation; sys.exit(0 if run_validation(workers=12) else 1)" \
+    || echo "APN VALIDATION: SOME CHECKS FAILED (see above)"
+
+# The smoke tests use their own scratch outputs, not the run tag's.
+env -u PLANT_RUN_TAG -u PLANT_TIME_BUDGET_H python tests/smoke_test.py
+env -u PLANT_RUN_TAG -u PLANT_TIME_BUDGET_H python five_reactor/smoke_test.py
+echo "step 1 done"

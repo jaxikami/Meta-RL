@@ -1,0 +1,28 @@
+#!/bin/bash
+# Submit steps 1-11 at once, each waiting for the steps it needs:
+#   1 -> 2 -> 3 -> 4, 5
+#   1 -> 6;   1 -> 7 -> 8
+#   1 -> 9 (3 seeds) -> 10 (12 runs) -> 11
+# From the repository root, after step 0:  bash slurm_code/submit_all.sh
+# To skip the ablation (9-11), run:        ABLATION=0 bash slurm_code/submit_all.sh
+set -euo pipefail
+: "${SBATCH_ACCOUNT:?first: export SBATCH_ACCOUNT=def-yourpi}"
+cd "$(dirname "$0")/.."
+sub() { sbatch --parsable "$@"; }
+
+j1=$(sub slurm_code/01_kineticnet_validate_smoke.sbatch)
+j2=$(sub --dependency=afterok:"$j1" slurm_code/02_train_saferl.sbatch)
+j3=$(sub --dependency=afterok:"$j2" slurm_code/03_train_meta.sbatch)
+j4=$(sub --dependency=afterok:"$j3" slurm_code/04_evaluate.sbatch)
+j5=$(sub --dependency=afterok:"$j3" slurm_code/05_z_informativeness.sbatch)
+j6=$(sub --dependency=afterok:"$j1" slurm_code/06_five_reactor_calibrate.sbatch)
+j7=$(sub --dependency=afterok:"$j1" slurm_code/07_five_reactor_train.sbatch)
+j8=$(sub --dependency=afterok:"$j7" slurm_code/08_five_reactor_evaluate.sbatch)
+echo "submitted: 1=$j1 2=$j2 3=$j3 4=$j4 5=$j5 6=$j6 7=$j7 8=$j8"
+if [ "${ABLATION:-1}" != "0" ]; then
+    j9=$(sub --dependency=afterok:"$j1" slurm_code/09_ablation_saferl.sbatch)
+    j10=$(sub --dependency=afterok:"$j9" slurm_code/10_ablation_variants.sbatch)
+    j11=$(sub --dependency=afterok:"$j10" slurm_code/11_ablation_summary.sbatch)
+    echo "submitted: 9=$j9 10=$j10 11=$j11"
+fi
+echo "watch: squeue -u $USER"

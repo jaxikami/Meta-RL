@@ -7,7 +7,8 @@ import os
 from metarl.env.layout import PRIVILEGED_STATE_DIM
 from metarl.agent.common import device
 from metarl.agent.pearl import PEARLAgent
-from metarl.training.config import (APN_PENALTY_WEIGHT, APN_SAFETY_GRAD_WEIGHT,
+from metarl.training.config import (APN_DATA_WORKERS, APN_PENALTY_WEIGHT,
+                                    APN_SAFETY_GRAD_WEIGHT,
                                     APN_ADAPTATION, SEED, NORMALIZE_REWARDS,
                                     REWARD_SCALE, USE_FILM,
                                     AUX_MODE, AUX_WEIGHT, AUX_SAMPLE_FRAC,
@@ -136,7 +137,7 @@ def _train_kinetic():
         with np.load(DATA_PATH) as data:
             current = "drain" in data.files
     if not current:
-        generate(seed=SEED)
+        generate(seed=SEED, workers=APN_DATA_WORKERS or None)
     run_pretraining(seed=SEED)
 
 

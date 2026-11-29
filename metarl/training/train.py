@@ -2,6 +2,7 @@
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
+import time
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -55,7 +56,7 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     FINETUNE_FROM, COLLECT_IN_WORKERS,
                                     SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS)
 from metarl.training.arms import arm_paths, get_arm, _build_agent
-from metarl.training.early_stopping import EarlyStopper
+from metarl.training.early_stopping import EarlyStopper, time_budget_stop
 from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool,
                                    corner_risk, make_corner_tasks,
                                    MagnitudeStratifier,
@@ -456,6 +457,7 @@ def _train(arm):
     Returns:
         The trained agent.
     """
+    t_start = time.monotonic()
     spec = get_arm(arm)
     label = spec.label
     n_collect = (META_COLLECT_EPISODES_PER_ITER if spec.multitask
@@ -610,6 +612,9 @@ def _train(arm):
                 ho_sel["score"], extra_ok=not regress)
             if stop and it < min_stop_it and reason.startswith("plateaued"):
                 stop = False
+        if not stop:
+            reason = time_budget_stop(t_start)
+            stop = bool(reason)
 
         if stats is not None:
             pstats = agent.proj_stats() if spec.apn else {
@@ -627,6 +632,7 @@ def _train(arm):
 
         if stop:
             print(f"\n[early stop] {reason}")
+            log["stop_reason"] = reason
             break
 
     if workers is not None:

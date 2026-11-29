@@ -51,6 +51,9 @@ EVAL_EPISODES = int(os.environ.get("PLANT_EVAL_EPISODES", 100))
 # Worker processes for evaluation: one job per (arm, task), each running every
 # scenario of its task from one undisturbed prefix. 0 or 1 runs in-process.
 EVAL_WORKERS = int(os.environ.get("PLANT_EVAL_WORKERS", os.cpu_count() or 1))
+# Labelling processes for KineticNet's dataset (0: every core os.cpu_count()
+# reports, which on a cluster node is the node's, not the job's).
+APN_DATA_WORKERS = int(os.environ.get("PLANT_APN_WORKERS", 0))
 # The arm whose refined KineticNet every arm's shield runs in evaluation
 # ("none": each arm its own). meta refines its shield for its whole run on top
 # of saferl's. With its own shield, the iter-810 meta scored +6.2% over saferl.
@@ -373,6 +376,10 @@ EARLY_STOP_MIN_ITERS = 20
 # checks it stopped at 6.06e7 held-out on-spec ethanol, against 6.86e7 for
 # the previous saferl run at 50. PLANT_EARLY_STOP_PATIENCE overrides it.
 EARLY_STOP_PATIENCE = int(os.environ.get("PLANT_EARLY_STOP_PATIENCE", 50))
+# Wall-clock budget of one training run, in hours (0: none). Training has no
+# resume, so a cluster job that hit its time limit would lose the run: the
+# loop stops itself instead, saving and summarising as on an early stop.
+TIME_BUDGET_H = float(os.environ.get("PLANT_TIME_BUDGET_H", 0))
 EARLY_STOP_MIN_REL_DELTA = 1e-3
 EARLY_STOP_REL_FLOOR = 1.0
 

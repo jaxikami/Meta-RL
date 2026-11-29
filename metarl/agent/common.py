@@ -19,6 +19,15 @@ if hasattr(torch.backends, 'miopen'):
 # when one is available.
 device = torch.device(os.environ.get("PLANT_DEVICE")
                       or ("cuda" if torch.cuda.is_available() else "cpu"))
+# PLANT_GPU_MEM_GB caps this process's GPU memory (GiB; 0: none), e.g. a
+# cluster job's share of a shared GPU: past it an allocation raises an
+# out-of-memory error instead of growing.
+_GPU_MEM_GB = float(os.environ.get("PLANT_GPU_MEM_GB", 0))
+if _GPU_MEM_GB > 0 and device.type == "cuda":
+    _gpu = torch.cuda.current_device() if device.index is None else device.index
+    torch.cuda.set_per_process_memory_fraction(
+        min(1.0, _GPU_MEM_GB * 2**30 / torch.cuda.get_device_properties(_gpu).total_memory),
+        _gpu)
 
 # Acting and the online posterior run batch-1 forward passes every control
 # step; on a GPU kernel launches and syncs cost more than that arithmetic, so

@@ -1,0 +1,42 @@
+#!/bin/bash
+# Sourced by every job: the Python environment and the limits all jobs share.
+# Jobs run from the repository root: submit them from there, as
+# `sbatch slurm_code/NN_....sbatch`.
+set -euo pipefail
+
+VENV="${METARL_VENV:-$HOME/venvs/metarl}"
+module load StdEnv/2023 python/3.12
+source "$VENV/bin/activate"
+cd "$SLURM_SUBMIT_DIR"
+
+export MPLBACKEND=Agg
+export PYTHONUNBUFFERED=1
+# The main process steps the networks; each worker pins itself to one thread.
+export OMP_NUM_THREADS=4
+# Every job writes to policy/<tag>/ and results/{log,plot}/<tag>/ (the
+# five-reactor study under five_reactor/), so one tag ties the steps together.
+export PLANT_RUN_TAG="${PLANT_RUN_TAG:-runout}"
+# GPU memory cap for the process, in GiB: 14 GiB = 15.0 GB. Training measured
+# ~1.6 GB, so the cap only turns a runaway into an error.
+export PLANT_GPU_MEM_GB=14
+# Training stops itself after this many hours, saving its checkpoints and log
+# as on an early stop, inside the jobs' 9 h 30 min Slurm limit.
+export PLANT_TIME_BUDGET_H=8.75
+
+# The process tree measured ~7 GB with 8 workers: ~0.65 GB per worker, plus
+# the main process, plus up to ~1.9 GB of replay once the buffer is full.
+# Each job sets its worker count to stay under its 16 GB --mem.
+workers() {
+    export PLANT_HELDOUT_WORKERS="$1"
+    export PLANT_EVAL_WORKERS="$1"
+    export PLANT_APN_WORKERS="$1"
+}
+
+# Exit status 0 when policy/apn_kinetic.pth exists and has every learned head.
+kinetic_current() {
+    python -c "import sys; from metarl.apn.apn import MultiHeadAPN; sys.exit(0 if MultiHeadAPN().load_kinetic(map_location='cpu') else 1)"
+}
+
+banner() {
+    python -c "import os, torch; print('cuda:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '-', '| cpus usable:', len(os.sched_getaffinity(0)), '| run tag:', os.environ['PLANT_RUN_TAG'], '| workers:', os.environ.get('PLANT_HELDOUT_WORKERS'))"
+}

@@ -5,7 +5,7 @@
 # Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 0:18 and 0.71 GB (one minute is Slurm's floor).
 #SBATCH --job-name=metarl-12-abl-summary
 #SBATCH --cpus-per-task=2
-#SBATCH --mem=1G
+#SBATCH --mem=1088M
 #SBATCH --time=00:01:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh

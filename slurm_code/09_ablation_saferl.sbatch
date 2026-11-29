@@ -7,7 +7,7 @@
 #SBATCH --array=0-2
 #SBATCH --gpus=h100:1
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=10G
+#SBATCH --mem=10304M
 #SBATCH --time=03:00:00
 #SBATCH --output=slurm_logs/%x-%A_%a.out
 source slurm_code/env.sh

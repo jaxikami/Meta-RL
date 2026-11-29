@@ -9,7 +9,7 @@
 #SBATCH --job-name=metarl-07-five-train
 #SBATCH --gpus=h100:1
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=14G
+#SBATCH --mem=14400M
 #SBATCH --time=09:00:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh

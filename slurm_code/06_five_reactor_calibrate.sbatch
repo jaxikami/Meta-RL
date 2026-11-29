@@ -6,7 +6,7 @@
 # Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 1:23 and 0.58 GB.
 #SBATCH --job-name=metarl-06-five-calibrate
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=1G
+#SBATCH --mem=1088M
 #SBATCH --time=00:02:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh

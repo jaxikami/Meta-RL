@@ -6,7 +6,7 @@
 #SBATCH --job-name=metarl-03-meta
 #SBATCH --gpus=h100:1
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=12G
+#SBATCH --mem=12352M
 #SBATCH --time=04:30:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source slurm_code/env.sh

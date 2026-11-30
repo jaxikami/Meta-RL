@@ -1,7 +1,7 @@
 #!/bin/bash
 # Step 1 (CPU, under an hour):
 #   1. delete every output trained before the storage run-out head
-#      (slurm_code/remove_stale.py; current outputs stay, so re-running this
+#      (cluster/remove_stale.py; current outputs stay, so re-running this
 #      step is safe);
 #   2. make sure the APN's KineticNet is current (retrained only if not);
 #   3. validate the whole APN against the plant: the head accuracies and
@@ -15,11 +15,11 @@
 #SBATCH --mem=2560M
 #SBATCH --time=00:15:00
 #SBATCH --output=slurm_logs/%x-%j.out
-source slurm_code/env.sh
+source cluster/env.sh
 workers 12
 banner
 
-python slurm_code/remove_stale.py
+python cluster/remove_stale.py
 
 if kinetic_current; then
     echo "policy/apn_kinetic.pth is current: not retraining it"

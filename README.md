@@ -720,7 +720,7 @@ Outputs: `policy/[tag]/<arm>.pth` and `<arm>_best.pth`; `results/log/[tag]/`
 (`<arm>_log.json`, `eval.json`, `eval_summary.json`, `z_informativeness.json`);
 `results/plot/[tag]/`.
 
-On Rorqual (Slurm), `slurm_code/` holds every run behind the manuscript as
+On Rorqual (Slurm), `cluster/` holds every run behind the manuscript as
 numbered jobs, each under 10 h and within 16 GB of RAM and of GPU memory. Its
 README gives the order.
 

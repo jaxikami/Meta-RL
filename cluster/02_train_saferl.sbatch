@@ -10,7 +10,7 @@
 #SBATCH --mem=10304M
 #SBATCH --time=03:00:00
 #SBATCH --output=slurm_logs/%x-%j.out
-source slurm_code/env.sh
+source cluster/env.sh
 # Training stops itself here, inside the time limit, with its evaluation
 # (if any) still to run.
 export PLANT_TIME_BUDGET_H=2.8

@@ -22,6 +22,6 @@ am_plot/
 five_reactor/policy/
 five_reactor/results/
 
-# Slurm job logs (slurm_code/).
+# Slurm job logs (cluster/).
 slurm_logs/
 *.out

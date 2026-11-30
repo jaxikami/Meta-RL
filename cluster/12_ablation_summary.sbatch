@@ -8,8 +8,8 @@
 #SBATCH --mem=1088M
 #SBATCH --time=00:01:00
 #SBATCH --output=slurm_logs/%x-%j.out
-source slurm_code/env.sh
-source slurm_code/ablation.sh
+source cluster/env.sh
+source cluster/ablation.sh
 banner
 
 python -m metarl.ablation --tag "$ABL_TAG" --summarize-only

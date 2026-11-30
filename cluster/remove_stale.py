@@ -1,6 +1,6 @@
 """Delete every output trained before the APN's storage run-out head.
 
-Run from the repository root (step 1 does):  python slurm_code/remove_stale.py
+Run from the repository root (step 1 does):  python cluster/remove_stale.py
 --dry-run lists what would be deleted and deletes nothing. Deletion is
 permanent.
 

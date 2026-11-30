@@ -4,7 +4,7 @@
 # Needs step 4 (eval.json and the checkpoints). By default it draws the three
 # scenarios with the largest mean paired gain, on their median-gain task
 # (a typical episode) and on their best one; name scenarios to draw others:
-#   sbatch slurm_code/13_trajectories.sbatch leak_extreme combo_staggered_storage
+#   sbatch cluster/13_trajectories.sbatch leak_extreme combo_staggered_storage
 # Writes results/plot/<tag>/trajectory_<scenario>.png (the last pick run
 # overwrites the figure, so each pick runs into its own folder) and
 # results/log/<tag>/trajectories_<pick>.json.
@@ -15,7 +15,7 @@
 #SBATCH --mem=1536M
 #SBATCH --time=00:01:00
 #SBATCH --output=slurm_logs/%x-%j.out
-source slurm_code/env.sh
+source cluster/env.sh
 banner
 [ -f "results/log/$PLANT_RUN_TAG/eval.json" ] || { echo "no eval.json: run step 4 first"; exit 1; }
 

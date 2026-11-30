@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sourced by every job: the Python environment and the limits all jobs share.
 # Jobs run from the repository root: submit them from there, as
-# `sbatch slurm_code/NN_....sbatch`.
+# `sbatch cluster/NN_....sbatch`.
 set -euo pipefail
 
 VENV="${METARL_VENV:-$HOME/venvs/metarl}"

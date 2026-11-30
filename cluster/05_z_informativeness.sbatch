@@ -7,7 +7,7 @@
 #SBATCH --mem=1088M
 #SBATCH --time=00:11:00
 #SBATCH --output=slurm_logs/%x-%j.out
-source slurm_code/env.sh
+source cluster/env.sh
 workers 14
 banner
 

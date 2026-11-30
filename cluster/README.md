@@ -24,7 +24,7 @@ stale. Step 1 starts by deleting everything trained before it
 
 Deletion is permanent. The checks read each file's content where they can,
 so re-running step 1 after the retrain leaves the new outputs alone. To see
-what would be deleted first, run `python slurm_code/remove_stale.py --dry-run`.
+what would be deleted first, run `python cluster/remove_stale.py --dry-run`.
 
 The local stale outputs are already deleted. `policy/apn_kinetic.pth` and
 `policy/apn_kinetic_data.npz` are already the new KineticNet, so step 1 keeps
@@ -93,7 +93,7 @@ Run them from the repository root. Step 0 runs once, on the login node (it
 builds `~/venvs/metarl`; skip it if that already exists):
 
 ```bash
-bash slurm_code/00_setup_env.sh
+bash cluster/00_setup_env.sh
 ```
 
 ```bash
@@ -102,9 +102,9 @@ export SBATCH_ACCOUNT=def-laricard
 
 Submit with the account's base name: Slurm adds `_cpu` or `_gpu` itself.
 Submit everything at once, chained by dependencies, with
-`bash slurm_code/submit_all.sh` (`ABLATION=0` leaves out steps 9–12, `LAYERS=0`
+`bash cluster/submit_all.sh` (`ABLATION=0` leaves out steps 9–12, `LAYERS=0`
 only step 11). Or submit each step once the steps it needs have finished, for
-example `sbatch slurm_code/01_kineticnet_validate_smoke.sbatch`, after
+example `sbatch cluster/01_kineticnet_validate_smoke.sbatch`, after
 `mkdir -p slurm_logs` once: every job writes its log there, and Slurm does not
 create the folder (a job without it fails with no log).
 
@@ -127,7 +127,7 @@ create the folder (a job without it fails with no log).
 
 Step 13 draws the three scenarios where meta-RL gains most on average, on
 their median-gain task (a typical episode) and their best one; to draw
-others, name them: `sbatch slurm_code/13_trajectories.sbatch leak_extreme`.
+others, name them: `sbatch cluster/13_trajectories.sbatch leak_extreme`.
 After a finished run it can be submitted on its own.
 
 Steps 6, 7 and 9 need only step 1, so they can run alongside steps 2–5, and

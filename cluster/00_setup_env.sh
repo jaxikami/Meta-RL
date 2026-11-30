@@ -1,7 +1,7 @@
 #!/bin/bash
 # Step 0, once, on a Rorqual LOGIN node (compute nodes have no internet):
 # build the virtualenv from the Alliance wheelhouse.
-#   bash slurm_code/00_setup_env.sh
+#   bash cluster/00_setup_env.sh
 set -euo pipefail
 
 VENV="${METARL_VENV:-$HOME/venvs/metarl}"

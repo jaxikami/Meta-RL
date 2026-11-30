@@ -1,12 +1,17 @@
-"""Training meta5: metarl's meta arm, from scratch, under the known change.
+"""Training meta5 and meta5u: metarl's meta arm, from scratch.
 
 metarl's loop (``metarl.training.train._train``) less everything the warm
-start brings (actor warm-up, anchor, gate, no-regression reference), and
-with two changes: every training episode carries the change, its magnitude
-drawn from the training distribution, and the held-out checks branch each
-held-out task at the onset into HELDOUT_MAGNITUDES, all inside that
-distribution. The unchanged branch (m = 1, far outside it) is logged, never
-selected on.
+start brings (actor warm-up, anchor, gate, no-regression reference). The two
+arms differ only in what training tells them:
+
+    meta5    every training episode carries the known change, its magnitude
+             drawn from the training distribution; the held-out checks branch
+             each held-out task at the onset into HELDOUT_MAGNITUDES, all
+             inside that distribution. The unchanged branch (m = 1) is
+             logged, never selected on.
+    meta5u   no training episode carries any change, and the held-out checks
+             select on the unchanged plant (m = 1) alone, so nothing in
+             training or selection reveals that a change can come.
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -57,9 +62,10 @@ from metarl.training.rollouts import branched_rollouts
 from metarl.training.tasks import (make_arm_env, make_corner_tasks,
                                    make_task_pool, seed_everything)
 from metarl.training.train import _Collector, _open_workers, _print_header
-from five_reactor.arms import SPEC
+from five_reactor.arms import SPECS
 from five_reactor.change import change_onset, change_schedule, sample_magnitude
-from five_reactor.config import (AUX_DRAW_WEIGHT, CHANGE_KIND, CHANGE_MEAN,
+from five_reactor.config import (ARM, AUX_DRAW_WEIGHT, CHANGE_KIND,
+                                 CHANGE_MEAN, KNOWS_CHANGE,
                                  CHANGE_TRAIN_SD, EARLY_STOP_PATIENCE,
                                  HELDOUT_MAGNITUDES, SELECT_MAX_VIOL,
                                  SELECT_MAX_WORST_VIOL)
@@ -89,17 +95,27 @@ def decode_magnitude(agent, z_mu):
 
 
 class _ChangeCollector(_Collector):
-    """metarl's collector, every episode carrying the known change."""
+    """metarl's collector, every episode carrying the known change
+    (``knows_change``) or none at all."""
+
+    knows_change = True
 
     def _draw(self, tid):
         task = self.draw_task(tid)
-        m = sample_magnitude(self.rng)
-        return (tid, task, change_schedule(m, int(self.env.max_steps)),
-                int(self.job_rng.integers(2 ** 31)))
+        sched = []
+        if self.knows_change:
+            sched = change_schedule(sample_magnitude(self.rng),
+                                    int(self.env.max_steps))
+        return (tid, task, sched, int(self.job_rng.integers(2 ** 31)))
 
 
-def heldout_check(env, agent, tasks, pool=None):
-    """Held-out score over HELDOUT_MAGNITUDES, each branched at the onset.
+def heldout_magnitudes(arm):
+    """The magnitudes an arm's held-out checks branch into and select on."""
+    return HELDOUT_MAGNITUDES if KNOWS_CHANGE[arm] else (1.0,)
+
+
+def heldout_check(env, agent, tasks, pool=None, magnitudes=HELDOUT_MAGNITUDES):
+    """Held-out score over ``magnitudes``, each branched at the onset.
 
     Returns:
         Dict: the branch means of violations, reward, on-spec ethanol, score
@@ -108,7 +124,7 @@ def heldout_check(env, agent, tasks, pool=None):
         the change (``m_mae``); the unchanged branch's violations and
         on-spec ethanol (diagnostic only); and each branch's own numbers.
     """
-    faults = tuple((CHANGE_KIND, m, None) for m in HELDOUT_MAGNITUDES)
+    faults = tuple((CHANGE_KIND, m, None) for m in magnitudes)
     onset = change_onset(env.max_steps)
     if pool is not None:
         per_task = pool.run(agent, tasks, faults, onset, HELDOUT_Z_MODE)
@@ -124,7 +140,7 @@ def heldout_check(env, agent, tasks, pool=None):
     sep = latent_separability([r["z_mu"] for r in pooled],
                               [r["z_sigma_sq"] for r in pooled])
     err = [abs(decode_magnitude(agent, r["z_mu"]) - m)
-           for m, b in zip(HELDOUT_MAGNITUDES, branches) for r in b]
+           for m, b in zip(magnitudes, branches) for r in b]
     unchanged = _score_rows([rows[0] for rows in per_task], price)
     out = {k: float(np.mean([s[k] for s in scored]))
            for k in ("violations", "reward", "on_spec_ethanol", "score",
@@ -135,7 +151,7 @@ def heldout_check(env, agent, tasks, pool=None):
                unchanged_on_spec_ethanol=unchanged["on_spec_ethanol"],
                panel={f"m={m:g}": {k: s[k] for k in (
                    "violations", "viol_worst", "on_spec_ethanol", "score")}
-                      for m, s in zip(HELDOUT_MAGNITUDES, scored)})
+                      for m, s in zip(magnitudes, scored)})
     return out
 
 
@@ -176,26 +192,30 @@ def _early_stopper():
         reward_smooth=SELECT_SMOOTH_CHECKS)
 
 
-def _new_log():
+def _new_log(spec):
     log = {k: [] for k in ("iter", "avg_reward", "avg_violations",
                            *UPDATE_STATS, "heldout_iter", "heldout_panel",
                            "heldout_score_smoothed",
                            *(f"heldout_{k}" for k in HELDOUT_STATS))}
-    log.update(arm=SPEC.name, config=SPEC.summary(),
+    log.update(arm=spec.name, config=spec.summary(),
                change={"kind": CHANGE_KIND, "mean": CHANGE_MEAN,
                        "train_sd": CHANGE_TRAIN_SD,
-                       "heldout": list(HELDOUT_MAGNITUDES)})
+                       "in_training": KNOWS_CHANGE[spec.name],
+                       "heldout": list(heldout_magnitudes(spec.name))})
     return log
 
 
-def train(iterations=None):
-    """Train meta5; returns the trained agent.
+def train(iterations=None, arm=ARM):
+    """Train one arm (meta5 or meta5u); returns the trained agent.
 
     Args:
         iterations: Override META_ITERATIONS (the smoke test runs a few).
+        arm: ARM (knows the change) or ARM_UNAWARE (trained without it).
     """
     t_start = time.monotonic()
-    spec = SPEC
+    spec = SPECS[arm]
+    knows = KNOWS_CHANGE[arm]
+    magnitudes = heldout_magnitudes(arm)
     n_iters = META_ITERATIONS if iterations is None else int(iterations)
     seed_everything(SEED)
     env = make_arm_env(spec)
@@ -211,19 +231,24 @@ def train(iterations=None):
 
     _print_header(spec, env, agent, N_TRAIN_TASKS,
                   META_COLLECT_EPISODES_PER_ITER)
-    print(f"  known change: {CHANGE_KIND} x m at hour {change_onset(env.max_steps)}"
-          f", m ~ N({CHANGE_MEAN}, {CHANGE_TRAIN_SD}) in training; held-out "
-          f"m = {', '.join(f'{m:g}' for m in HELDOUT_MAGNITUDES)}; from "
-          f"scratch, no gate")
+    if knows:
+        print(f"  known change: {CHANGE_KIND} x m at hour "
+              f"{change_onset(env.max_steps)}, m ~ N({CHANGE_MEAN}, "
+              f"{CHANGE_TRAIN_SD}) in training; held-out m = "
+              f"{', '.join(f'{m:g}' for m in magnitudes)}; from scratch, no gate")
+    else:
+        print("  no change in training or held-out selection (m = 1); from "
+              "scratch, no gate")
     if agent.aux_target_weights is not None:
         print(f"  aux: the downstream-draw entry weighted {AUX_DRAW_WEIGHT:g} "
               f"(the other entries 1)")
-    log = _new_log()
+    log = _new_log(spec)
     workers = _open_workers(spec)
     collector = _ChangeCollector(env, agent, replay, spec,
                                  lambda tid: sample_task(task_rng), None,
                                  np.random.default_rng(SEED + 1),
                                  workers if COLLECT_IN_WORKERS else None)
+    collector.knows_change = knows
     collector.finish(collector.start(
         [t for t in range(N_TRAIN_TASKS) for _ in range(WARMUP_EPISODES_PER_TASK)]))
     stopper = _early_stopper()
@@ -262,7 +287,7 @@ def train(iterations=None):
         stop, reason = False, ""
         if it == 1 or it % HELDOUT_EVAL_EVERY == 0:
             try:
-                ho = heldout_check(env, agent, heldout, workers)
+                ho = heldout_check(env, agent, heldout, workers, magnitudes)
             except Exception as exc:
                 if workers is None:
                     raise
@@ -270,7 +295,7 @@ def train(iterations=None):
                       f"continuing in-process")
                 workers.close()
                 workers = collector.pool = None
-                ho = heldout_check(env, agent, heldout)
+                ho = heldout_check(env, agent, heldout, magnitudes=magnitudes)
             log["heldout_iter"].append(it)
             log["heldout_panel"].append(ho["panel"])
             for k in HELDOUT_STATS:
@@ -328,5 +353,5 @@ def train(iterations=None):
           + ("" if best.feasible else "; NEVER FEASIBLE: selected on "
              "violations alone, calibrate SELECT_MAX_*") + ")")
     from five_reactor.plots import plot_training
-    plot_training()
+    plot_training(arm)
     return agent

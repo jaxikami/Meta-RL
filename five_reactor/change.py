@@ -24,14 +24,14 @@ def sample_magnitude(rng):
 def sample_eval_magnitudes(rng):
     """One task's (parameter-uncertainty, structural-error) magnitudes.
 
-    Both share one standard-normal draw, cut at 3 SD like training's, and
-    one spread scale n ~ U(CHANGE_EVAL_SD_SCALE); the structural case adds
-    CHANGE_STRUCT_OFFSET to the parameter case's m.
+    Both share one standard-normal draw, cut at 3 SD like training's. The
+    parameter case scales the training SD by c ~ U(CHANGE_EVAL_SD_SCALE);
+    the structural case keeps the training SD and adds CHANGE_STRUCT_OFFSET.
     """
     eps = float(np.clip(rng.standard_normal(), -3.0, 3.0))
-    n = float(rng.uniform(*CHANGE_EVAL_SD_SCALE))
-    m = CHANGE_MEAN + n * CHANGE_TRAIN_SD * eps
-    return m, m + CHANGE_STRUCT_OFFSET
+    c = float(rng.uniform(*CHANGE_EVAL_SD_SCALE))
+    return (CHANGE_MEAN + c * CHANGE_TRAIN_SD * eps,
+            CHANGE_MEAN + CHANGE_TRAIN_SD * eps + CHANGE_STRUCT_OFFSET)
 
 
 def change_schedule(magnitude, horizon=600):

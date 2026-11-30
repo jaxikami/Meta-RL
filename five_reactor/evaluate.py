@@ -1,13 +1,16 @@
-"""Evaluating meta5 under the known change.
+"""Evaluating meta5 and meta5u under the known change.
 
-Every evaluation task (a prior task, EVAL_ID_SEED) runs once to the onset;
+Both arms run on the same tasks and draws, so they compare paired per task:
+meta5 was trained knowing the change (m ~ N(1.30, 0.08)), meta5u without any
+change. ``KNOW = meta5 - meta5u`` (adaptive rows) is what knowing the change
+a priori is worth. Every evaluation task (a prior task, EVAL_ID_SEED) runs once to the onset;
 each branch continues from that snapshot, so all of a task's branches share
 its first 300 h exactly. Per task:
 
     unchanged          no change (m = 1.0, ~4 training SDs below the mean)
     train              m from the training distribution N(1.30, 0.08)
-    parameter          parameter uncertainty: m ~ N(1.30, n x 0.08), n ~ U(0.7, 1.3)
-    structural         structural model error: the parameter case's m + 0.30
+    parameter          parameter uncertainty: m ~ N(1.30, c x 0.08), c ~ U(1.2, 1.3)
+    structural         structural model error: m ~ N(1.30, 0.08) + 0.30
     sweep@x            m = x for every x in EVAL_SWEEP
 
 Every changed branch also runs FROZEN: the same policy with its latent held
@@ -43,10 +46,11 @@ from metarl.training.rollouts import (_advance, _episode_metrics,
 from metarl.training.tasks import (make_arm_env, make_task_pool,
                                    seed_everything)
 from metarl.training.workers import RolloutPool, _worker_agent
-from five_reactor.arms import SPEC
+from five_reactor.arms import SPECS
 from five_reactor.change import (change_onset, change_schedule, in_support,
                                  sample_eval_magnitudes, sample_magnitude)
-from five_reactor.config import (ARM, EVAL_CHANGE_SEED, EVAL_EPISODES,
+from five_reactor.config import (ARM, ARM_UNAWARE, ARMS_FIVE,
+                                 EVAL_CHANGE_SEED, EVAL_EPISODES,
                                  EVAL_ID_SEED, EVAL_SWEEP, LOG_DIR)
 from five_reactor.train import decode_magnitude
 
@@ -148,14 +152,14 @@ def _task_job(job):
     return task_rollouts(env, agent, task, draw, index)
 
 
-def _all_rows(env, agent, tasks, draws):
+def _all_rows(arm, env, agent, tasks, draws):
     """Per task, its branch rows: in EVAL_WORKERS processes, else in-process."""
     if EVAL_WORKERS > 1:
         pool = None
         try:
-            pool = RolloutPool(SPEC, EVAL_WORKERS)
+            pool = RolloutPool(SPECS[arm], EVAL_WORKERS)
             weights = agent.rollout_weights()
-            futures = [pool._ex.submit(_task_job, (ARM, weights, t, d, i))
+            futures = [pool._ex.submit(_task_job, (arm, weights, t, d, i))
                        for i, (t, d) in enumerate(zip(tasks, draws))]
             return [f.result() for f in futures]
         except Exception as exc:                          # pragma: no cover
@@ -198,15 +202,19 @@ def _block(adaptive, frozen=None):
     return out
 
 
-def summarize(per_task, draws):
-    """The summary of every task's rows (also what ``plots`` reads)."""
+def _col(per_task, draws, name, is_frozen):
+    """One branch's rows over the tasks."""
     names = [b[0] for b in task_branches(draws[0])]
     frozen = [b[2] for b in task_branches(draws[0])]
+    k = next(j for j, (n, f) in enumerate(zip(names, frozen))
+             if n == name and f == is_frozen)
+    return [rows[k] for rows in per_task]
 
+
+def summarize(per_task, draws):
+    """The summary of one arm's rows (also what ``plots`` reads)."""
     def col(name, is_frozen):
-        k = next(j for j, (n, f) in enumerate(zip(names, frozen))
-                 if n == name and f == is_frozen)
-        return [rows[k] for rows in per_task]
+        return _col(per_task, draws, name, is_frozen)
 
     out = {"unchanged": _block(col("unchanged", False))}
     for sc in SCENARIOS:
@@ -218,12 +226,38 @@ def summarize(per_task, draws):
     return out
 
 
+COMPARED = ("score", "burden", "violations", "on_spec_ethanol", "smoothing")
+
+
+def compare(aware, unaware, draws):
+    """KNOW = aware - unaware, paired per task, on each scenario's adaptive
+    rows and on the sweep."""
+    def diff(name):
+        a = _col(aware, draws, name, False)
+        u = _col(unaware, draws, name, False)
+        return {k: _mean_ci([x[k] - y[k] for x, y in zip(a, u)])
+                for k in COMPARED}
+
+    out = {sc: diff(sc) for sc in ("unchanged", *SCENARIOS)}
+    out["sweep"] = {f"{x:g}": diff(f"sweep@{x:g}") for x in EVAL_SWEEP}
+    return out
+
+
 def _fmt(b, k, scale=1.0):
     return f"{b[k]['mean'] / scale:+.3f}±{b[k]['ci95'] / scale:.3f}"
 
 
-def print_summary(summary):
-    print(f"\n{'=' * 78}\nMETA5 under the known change "
+def print_compare(comp):
+    print(f"\n{'=' * 78}\nKNOW = {ARM} (trained with the change) - "
+          f"{ARM_UNAWARE} (trained without), paired per task\n{'=' * 78}")
+    for key in ("unchanged", *SCENARIOS):
+        b = comp[key]
+        print(f"  {key:22s} Pi {_fmt(b, 'score', 1e7)}e7  B {_fmt(b, 'burden')}"
+              f"  events {_fmt(b, 'violations')}  wear {_fmt(b, 'smoothing')}")
+
+
+def print_summary(summary, arm=ARM):
+    print(f"\n{'=' * 78}\n{arm.upper()} under the known change "
           f"(Pi, burden B, events; INFER = adaptive - frozen z, paired)\n{'=' * 78}")
     for key in ("unchanged", *SCENARIOS):
         b = summary[key]
@@ -244,25 +278,51 @@ def print_summary(summary):
               f"{_fmt(b['infer'], 'score', 1e7)}  decode MAE {dec:.3f}")
 
 
-def evaluate(n=None):
-    """Evaluate meta5's selected checkpoint; writes eval.json and eval_summary.json."""
-    n = EVAL_EPISODES if n is None else int(n)
+def _arm_rows(arm, tasks, draws):
+    """One arm's selected checkpoint on every task's branches (None if the
+    arm has no checkpoint)."""
+    spec = SPECS[arm]
+    final_path, best_path = arm_paths(spec)
+    if not (os.path.exists(best_path) or os.path.exists(final_path)):
+        print(f"[eval] {arm}: no checkpoint in {os.path.dirname(final_path)}; "
+              f"skipped")
+        return None
     seed_everything(SEED)
-    env = make_arm_env(SPEC)
-    agent = _build_agent(env, SPEC)
-    final_path, best_path = arm_paths(SPEC)
-    _load_preferring_best(agent, best_path, final_path, ARM, strict=True)
-    tasks, draws = eval_plan(n)
+    env = make_arm_env(spec)
+    agent = _build_agent(env, spec)
+    _load_preferring_best(agent, best_path, final_path, arm, strict=True)
     t0 = time.time()
-    per_task = _all_rows(env, agent, tasks, draws)
-    print(f"[eval] {n} tasks x {len(task_branches(draws[0]))} branches in "
-          f"{time.time() - t0:.0f}s")
-    summary = summarize(per_task, draws)
-    print_summary(summary)
+    per_task = _all_rows(arm, env, agent, tasks, draws)
+    print(f"[eval] {arm}: {len(tasks)} tasks x {len(task_branches(draws[0]))} "
+          f"branches in {time.time() - t0:.0f}s")
+    return per_task
+
+
+def evaluate(n=None, arms=ARMS_FIVE):
+    """Evaluate each arm's selected checkpoint on the same tasks and draws.
+
+    Writes eval.json (every row, per arm) and eval_summary.json (per arm, and
+    the paired KNOW comparison when both arms were evaluated).
+    """
+    n = EVAL_EPISODES if n is None else int(n)
+    tasks, draws = eval_plan(n)
+    rows = {}
+    for arm in arms:
+        per_task = _arm_rows(arm, tasks, draws)
+        if per_task is not None:
+            rows[arm] = per_task
+    if not rows:
+        raise FileNotFoundError("no five-reactor checkpoint to evaluate")
+    summary = {"arms": {arm: summarize(r, draws) for arm, r in rows.items()}}
+    for arm, s in summary["arms"].items():
+        print_summary(s, arm)
+    if ARM in rows and ARM_UNAWARE in rows:
+        summary["compare"] = compare(rows[ARM], rows[ARM_UNAWARE], draws)
+        print_compare(summary["compare"])
     os.makedirs(LOG_DIR, exist_ok=True)
     with open(os.path.join(LOG_DIR, "eval.json"), "w") as f:
         json.dump({"branches": [list(b) for b in task_branches(draws[0])],
-                   "draws": draws, "rows": per_task}, f,
+                   "draws": draws, "rows": rows}, f,
                   default=_json_default)
     with open(os.path.join(LOG_DIR, "eval_summary.json"), "w") as f:
         json.dump(summary, f, indent=2, default=_json_default)

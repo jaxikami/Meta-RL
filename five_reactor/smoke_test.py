@@ -9,12 +9,14 @@ Checks, without real training:
   * the change: the training and evaluation samplers have their SDs and
     clips; the step acts at hour 300 exactly, moves the descriptor's
     downstream entry, and the tank's draw becomes m x 1.5 t/h;
-  * a few training iterations run end to end (collection, updates, a
-    held-out check, selection, checkpoint, log and figure);
+  * a few training iterations of each arm run end to end (collection,
+    updates, a held-out check, selection, checkpoint, log and figure); the
+    arm trained without the change never sees it in training or selection;
   * held-out checks in worker processes equal the in-process ones (so the
     workers resolve meta5);
   * the evaluation's branches equal from-scratch episodes, a frozen branch
-    acts on the onset's latent throughout, and the summary and figures build;
+    acts on the onset's latent throughout, and the per-arm summary, the
+    paired comparison of the arms and the figures build;
   * the calibration recipe runs.
 
 Outputs go to a temporary folder. Run from the repository root:
@@ -37,7 +39,7 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
 import five_reactor  # noqa: E402,F401
-import five_reactor.arms  # noqa: E402,F401  (registers meta5, here and in workers)
+import five_reactor.arms  # noqa: E402,F401  (registers the arms, here and in workers)
 from metarl.env.config import (CTX_DOWNSTREAM, MAX_HEAT_LOAD, N_REACTORS,  # noqa: E402
                                S_MAX, S_OUT_RATE, TASK_CONTEXT_DIM,
                                get_main_reactor_config, nominal_task,
@@ -83,14 +85,17 @@ def check_change():
     ev = np.array([sample_eval_magnitudes(rng) for _ in range(20000)])
     assert abs(tr.mean() - CHANGE_MEAN) < 0.005 and abs(tr.std() - CHANGE_TRAIN_SD) < 0.005
     assert tr.min() >= CHANGE_TRAIN_CLIP[0] and tr.max() <= CHANGE_TRAIN_CLIP[1]
-    # Parameter uncertainty: the spread scaled by n ~ U(0.7, 1.3) (RMS ~1.01).
+    # Parameter uncertainty: the spread scaled by c ~ U(1.2, 1.3) (RMS ~1.25).
+    assert CHANGE_EVAL_SD_SCALE == (1.2, 1.3)
     rms = np.sqrt(np.mean(np.square(np.linspace(*CHANGE_EVAL_SD_SCALE, 1001))))
     assert abs(ev[:, 0].mean() - CHANGE_MEAN) < 0.005
     assert abs(ev[:, 0].std() - rms * CHANGE_TRAIN_SD) < 0.005
     half = 3 * CHANGE_EVAL_SD_SCALE[1] * CHANGE_TRAIN_SD
     assert np.abs(ev[:, 0] - CHANGE_MEAN).max() <= half + 1e-12
-    # Structural error: the same draw, offset.
-    assert np.allclose(ev[:, 1] - ev[:, 0], CHANGE_STRUCT_OFFSET)
+    # Structural error: the training spread, offset.
+    assert abs(ev[:, 1].mean() - CHANGE_MEAN - CHANGE_STRUCT_OFFSET) < 0.005
+    assert abs(ev[:, 1].std() - CHANGE_TRAIN_SD) < 0.005
+    assert np.abs(ev[:, 1] - CHANGE_MEAN - CHANGE_STRUCT_OFFSET).max() <= 3 * CHANGE_TRAIN_SD + 1e-12
     assert change_onset(600) == 300
 
     m = 1.37
@@ -110,7 +115,8 @@ def check_change():
     assert ctx[300] == 1.0 and ctx[305] == m, (ctx[300], ctx[305])
     assert np.isclose(drop[290], 1500.0) and np.isclose(drop[300], 1500.0 * m), (drop[290], drop[300])
     print(f"  change: train SD {tr.std():.3f}, parameter-uncertainty SD "
-          f"{ev[:, 0].std():.3f}, structural offset {CHANGE_STRUCT_OFFSET:+.2f}; the draw "
+          f"{ev[:, 0].std():.3f}, structural SD {ev[:, 1].std():.3f} offset "
+          f"{CHANGE_STRUCT_OFFSET:+.2f}; the draw "
           f"steps to {m} x 1.5 t/h at hour 300")
 
 
@@ -124,14 +130,38 @@ def _tiny_training():
         setattr(T, k, v)
     T.make_corner_tasks = lambda: []
     T._open_workers = lambda spec: None
-    agent = T.train(iterations=2)
-    assert os.path.exists(os.path.join(POLICY_DIR, "meta5.pth"))
-    assert os.path.exists(os.path.join(POLICY_DIR, "meta5_best.pth"))
-    assert os.path.exists(os.path.join(LOG_DIR, "meta5_log.json"))
-    assert os.path.exists(os.path.join(PLOT_DIR, "training_curves.png"))
-    assert not agent.adapt_gate and agent.use_context
-    print("  training: 2 iterations, held-out check, checkpoint, log and figure")
-    return agent
+    import json
+    from five_reactor.config import ARM, ARM_UNAWARE, HELDOUT_MAGNITUDES
+    # The arm trained without the change: no training episode carries a
+    # fault, and its held-out checks branch into m = 1 only.
+    seen = []
+    real_draw = T._ChangeCollector._draw
+
+    def spy_draw(self, tid):
+        out = real_draw(self, tid)
+        seen.append((self.knows_change, out[2]))
+        return out
+
+    T._ChangeCollector._draw = spy_draw
+    try:
+        agents = {arm: T.train(iterations=2, arm=arm)
+                  for arm in (ARM, ARM_UNAWARE)}
+    finally:
+        T._ChangeCollector._draw = real_draw
+    assert any(k and s for k, s in seen) and all(not s for k, s in seen if not k)
+    for arm in (ARM, ARM_UNAWARE):
+        for f in (f"{arm}.pth", f"{arm}_best.pth"):
+            assert os.path.exists(os.path.join(POLICY_DIR, f)), f
+        assert os.path.exists(os.path.join(PLOT_DIR, f"training_curves_{arm}.png"))
+        with open(os.path.join(LOG_DIR, f"{arm}_log.json")) as f:
+            log = json.load(f)
+        assert log["change"]["in_training"] == (arm == ARM)
+        assert log["change"]["heldout"] == (list(HELDOUT_MAGNITUDES)
+                                            if arm == ARM else [1.0])
+        assert not agents[arm].adapt_gate and agents[arm].use_context
+    print("  training: 2 iterations of each arm, held-out check, checkpoint, "
+          "log and figure; meta5u never sees the change")
+    return agents[ARM]
 
 
 def check_heldout_pool(agent):
@@ -185,21 +215,32 @@ def check_evaluation(agent):
     summary = E.summarize([rows, rows], [draw, draw])
     assert {"unchanged", *E.SCENARIOS, "sweep"} <= set(summary)
     assert all(summary[sc]["infer"]["score"]["n"] == 2 for sc in E.SCENARIOS)
+    # The paired comparison of the arms: the same rows on both sides is zero.
+    comp = E.compare([rows, rows], [rows, rows], [draw, draw])
+    assert all(comp[sc]["score"]["mean"] == 0.0 and comp[sc]["score"]["n"] == 2
+               for sc in ("unchanged", *E.SCENARIOS))
+    from five_reactor.config import ARM, ARM_UNAWARE
+    summary = {"arms": {ARM: summary, ARM_UNAWARE: summary}, "compare": comp}
     os.makedirs(LOG_DIR, exist_ok=True)
     import json
     from metarl.training.logs import _json_default
     with open(os.path.join(LOG_DIR, "eval.json"), "w") as f:
         json.dump({"branches": [list(b) for b in names], "draws": [draw, draw],
-                   "rows": [rows, rows]}, f, default=_json_default)
+                   "rows": {ARM: [rows, rows], ARM_UNAWARE: [rows, rows]}},
+                  f, default=_json_default)
     with open(os.path.join(LOG_DIR, "eval_summary.json"), "w") as f:
         json.dump(summary, f, default=_json_default)
     from five_reactor.plots import plot_eval
     plot_eval()
     for stem in ("change_response", "change_inference"):
         assert os.path.exists(os.path.join(PLOT_DIR, f"{stem}.png")), stem
+    # evaluate() end to end: both arms' checkpoints, one task, in-process.
+    E.EVAL_WORKERS = 1
+    out = E.evaluate(n=1)
+    assert set(out["arms"]) == {ARM, ARM_UNAWARE} and "compare" in out
     print(f"  evaluation: {len(rows)} branches from one prefix equal from-scratch "
-          f"episodes; frozen z held for {len(seen['fixed'])} decisions; summary "
-          f"and figures built")
+          f"episodes; frozen z held for {len(seen['fixed'])} decisions; both "
+          f"arms evaluated and compared; summary and figures built")
 
 
 def check_calibration_recipe():

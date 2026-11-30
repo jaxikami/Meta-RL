@@ -3,9 +3,11 @@
 Five vessels share the three-reactor plant's tank, cooling loop and feedstock
 (``metarl.env.config``, ``PLANT_LAYOUT="five"``). At hour 300 of every
 episode the tank's downstream draw steps to ``m`` x nominal, with ``m`` drawn
-from a known normal in training; evaluation perturbs its spread (parameter
+from a known normal in training; evaluation widens its spread (parameter
 uncertainty) or offsets its mean (structural model error)
-(``five_reactor.config``). One arm, ``meta5``, trains from scratch.
+(``five_reactor.config``). Two arms train from scratch: ``meta5``, told of
+the change (every training episode carries it), and ``meta5u``, trained
+without any change.
 
 Importing this package selects the five-reactor layout and this folder as
 the output root before anything imports ``metarl``; worker processes

@@ -1,12 +1,15 @@
 #!/bin/bash
-# Step 8 (CPU): evaluate meta5 (adaptive vs frozen z over the change
-# magnitudes) and draw its figures. Needs step 7.
-# Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 3:43 and 7.74 GB.
+# Step 8 (CPU): evaluate both five-reactor arms on the same tasks and draws
+# (meta5 adaptive vs frozen z, and meta5 vs meta5u paired per task) and draw
+# the figures. Needs both tasks of step 7.
+# Sized from Rorqual (Nov 2026), one arm: measured 3:43 and 7.74 GB. The arms
+# run one after the other, so the memory stays and the time doubles: 9.5 GB
+# and 10 min.
 #SBATCH --job-name=metarl-08-five-eval
 #SBATCH --cpus-per-task=16
 # 9.5 GB, in MB: Slurm takes whole numbers.
 #SBATCH --mem=9728M
-#SBATCH --time=00:05:00
+#SBATCH --time=00:10:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
 workers 14

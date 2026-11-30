@@ -2,9 +2,10 @@
 
 Modes:
     calibrate   scripted-recipe checks of the plant and the change's headroom
-    train       train meta5 (from scratch)
-    evaluate    evaluate meta5 on the training change, parameter uncertainty
-                and structural model error
+    train       train both arms, or one: ``train meta5`` (trained with the
+                known change) or ``train meta5u`` (trained without it)
+    evaluate    evaluate both arms on the training change, parameter
+                uncertainty and structural model error, paired per task
     plot        redraw the figures from the logs
     all         train -> evaluate
 
@@ -18,7 +19,8 @@ import sys
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 import five_reactor  # noqa: F401  (selects the layout before metarl loads)
-import five_reactor.arms  # noqa: F401  (registers meta5; workers via ARM_MODULES)
+import five_reactor.arms  # noqa: F401  (registers the arms; workers via ARM_MODULES)
+from five_reactor.config import ARMS_FIVE
 
 MODES = ("calibrate", "train", "evaluate", "plot", "all")
 
@@ -37,7 +39,14 @@ def main(argv):
     from five_reactor.plots import plot_all
     from five_reactor.train import train
     if mode in ("train", "all"):
-        train()
+        arms = ARMS_FIVE if len(argv) < 3 or argv[2] == "all" else (argv[2],)
+        unknown = [a for a in arms if a not in ARMS_FIVE]
+        if unknown:
+            print(f"unknown arm {unknown[0]!r}; expected one of "
+                  f"{', '.join(ARMS_FIVE)} or all")
+            return 2
+        for arm in arms:
+            train(arm=arm)
     if mode in ("evaluate", "all"):
         evaluate()
     if mode == "plot":

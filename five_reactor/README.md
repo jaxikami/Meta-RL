@@ -2,15 +2,24 @@
 
 The question:
 
-> On a plant whose shared utilities cannot keep five vessels busy, can a
-> meta-RL agent infer the size of a known change from the plant's response
-> and re-pace production to it? Does it keep doing so when the change is
-> larger or smaller than anything it trained on?
+> On a plant whose shared utilities cannot keep five vessels busy, what is
+> it worth to a meta-RL agent to know a priori that a change will come, and
+> how large it is likely to be? Does that knowledge still help when the
+> realized change is wider spread or larger than the agent was told?
 
-There is one arm, `meta5`. It is the parent study's `meta` arm trained from
-scratch, with no saferl and no T1–T3 tiers. Everything not listed here is
-the parent study's (`../README.md`): the plant model, kinetics, observation,
-reward, constraints, APN, networks, and training and selection machinery.
+There are two arms, identical but for what training tells them. Both are
+the parent study's `meta` arm trained from scratch, with no saferl and no
+T1–T3 tiers:
+- `meta5` knows the change: every training episode carries it, its
+  magnitude drawn from the training distribution D below.
+- `meta5u` is not told that any change will come: it trains on the same
+  prior tasks with the draw never changing, and its held-out selection runs
+  on the unchanged plant only.
+
+Both are evaluated on the same tasks and draws, so they compare paired.
+Everything not listed here is the parent study's (`../README.md`): the plant
+model, kinetics, observation, reward, constraints, APN, networks, and
+training and selection machinery.
 
 ## The plant
 
@@ -49,12 +58,12 @@ the onset and the distribution of m are known; the realized m is not.
 
 | | m | |
 |---|---|---|
-| training (known) | N(1.30, 0.08), cut at ±3 SD | every training episode |
-| parameter uncertainty | N(1.30, n × 0.08), n ~ U(0.7, 1.3) per task, cut at ±3 SD | the known spread off by up to 30% |
-| structural model error | the parameter case's m + 0.30 | the known mean off by 3.75 training SDs (mean 1.60) |
+| D, training (known to `meta5`) | N(1.30, 0.08), cut at ±3 SD | every `meta5` training episode; `meta5u` trains with m = 1 |
+| D′, parameter uncertainty | N(1.30, c × 0.08), c ~ U(1.2, 1.3) per task, cut at ±3 SD | the known spread 20–30% too narrow |
+| D*, structural model error | N(1.30, 0.08) + 0.30, cut at ±3 SD | the known mean off by 3.75 training SDs (mean 1.60) |
 
-The two evaluation cases share one standard-normal draw and one n per task,
-so they differ only by the offset. +0.30 puts the mean where the schedule
+The two evaluation cases share one standard-normal draw per task. +0.30
+puts the mean where the schedule
 tuned at 1.30 loses most of its post-change production (headroom table, m =
 1.60) while the plant can still serve the draw. `five_reactor/config.py`
 holds all of these. A row is *in support* when |m − 1.30| ≤ 2 × 0.08.
@@ -114,21 +123,24 @@ recipe tuned on the unchanged plant is pace 0.75, target 0.80, drain below
   knowing m is worth ≤ 1.2%. Above about 1.45, the settings tuned on the
   mean (slow pace, low drain level) let the tank run dry. Retuning is worth
   12% at 1.45 and the whole production at 1.6 and beyond.
-- **What to expect from INFER:** near zero under parameter uncertainty
-  (almost every draw is in the training support, 1.14–1.46), and large under
-  the structural model error, whose draws centre on 1.60.
+- **What to expect:** under parameter uncertainty about 89% of the draws
+  still lie in the training support (1.14–1.46), so knowing D should matter
+  little there, and inference (INFER) little too. Under the structural model
+  error the draws centre on 1.60 (1.36–1.84), where retuning is worth most;
+  whether `meta5`'s prior helps or misleads it there is the question.
 
-## Training (`python -m five_reactor train`)
+## Training (`python -m five_reactor train [meta5|meta5u|all]`)
 
 This is the parent study's `meta` loop (`five_reactor/train.py`) without the
 warm start's machinery: no actor warm-up, anchor, L2-SP decay, adaptation
-gate or no-regression selection.
-- **Episodes:** every training episode draws a fresh prior task and a
-  training m.
-- **Held-out checks:** each held-out task branches at the onset into m =
-  1.15, 1.30 and 1.45, all inside the training distribution, so selection
-  never sees the evaluation's tails. The unchanged branch (m = 1) is logged,
-  never selected on.
+gate or no-regression selection. With no arm named, both train in turn.
+- **Episodes:** every training episode draws a fresh prior task. For
+  `meta5` it also draws m from D; for `meta5u` it carries no change at all.
+- **Held-out checks:** for `meta5`, each held-out task branches at the onset
+  into m = 1.15, 1.30 and 1.45, all inside D, so selection never sees the
+  evaluation's tails; the unchanged branch (m = 1) is logged, never selected
+  on. For `meta5u`, the held-out checks run on m = 1 only, so nothing in its
+  training or selection reveals the change.
 - **Selection gate:** `SELECT_MAX_VIOL = 5` and `SELECT_MAX_WORST_VIOL = 20`,
   the parent's 3 / 12 scaled by 5/3. These are first guesses.
 - **Logged with the score:** the aux head's decoded draw error (`m_mae`).
@@ -153,20 +165,22 @@ onset, and every branch continues from that snapshot:
 - **Frozen branches.** Every changed branch also runs *frozen*: the same
   weights with z held at the onset's posterior mean, so the policy never
   infers the change. Its recurrent history still sees the plant.
-- **INFER.** `INFER = adaptive − frozen` is paired per task. It measures
-  what online inference of m is worth, without a second trained arm.
+- **INFER.** `INFER = adaptive − frozen` is paired per task, for each arm.
+  It measures what online inference of m is worth, with the same weights.
+- **KNOW.** `KNOW = meta5 − meta5u` (adaptive rows) is paired per task on
+  every branch. It measures what knowing the change a priori is worth.
 - **Reported:** Π and B (`../docs/evaluation_metrics.md`), events by
   constraint, on-spec ethanol, flow-change wear, the post-change feed and
   discharge, and the decoded draw 25, 50 and 100 h after the onset and at
   the end.
 
 The figures are written to `results/plot/`:
-- `training_curves.png`
-- `change_response.png`: Π, B, post-change feed and discharge against m,
-  adaptive vs frozen, with the support shaded and both evaluation cases'
-  histograms.
-- `change_inference.png`: decoded against true m in both evaluation cases,
-  and the decoding error against time since the onset.
+- `training_curves_meta5.png`, `training_curves_meta5u.png`
+- `change_response.png`: Π, B, post-change feed and discharge against m:
+  `meta5` adaptive and frozen, and `meta5u`, with `meta5`'s training support
+  shaded and both evaluation cases' histograms.
+- `change_inference.png`: each arm's decoded against true m in both
+  evaluation cases, and the decoding error against time since the onset.
 
 ## How to run
 
@@ -193,7 +207,7 @@ study's environment variables apply (`PLANT_SEED`, `PLANT_RUN_TAG`,
 | `__init__.py` | selects `PLANT_LAYOUT=five` and this folder as `PLANT_OUTPUT_ROOT` |
 | `config.py` | the change's distributions, held-out magnitudes, selection gate, evaluation sweep |
 | `change.py` | the magnitude samplers and the change's fault schedule |
-| `arms.py` | `meta5`, registered in `metarl`'s `ARMS` (here and in workers) |
+| `arms.py` | `meta5` and `meta5u`, registered in `metarl`'s `ARMS` (here and in workers) |
 | `calibrate.py` | scripted-recipe coupling and headroom checks |
 | `train.py` / `evaluate.py` / `plots.py` | training, evaluation, figures |
 | `smoke_test.py` | fast CPU check of all of it |

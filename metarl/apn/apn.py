@@ -31,7 +31,6 @@ Heads (constraint id in brackets; R = one per reactor, P = plant-wide):
                                   leak, seen by the residual, can get there: the plant
                                   never drains below 50 kg)
     storage_over   [3] P exact    S after the hold <= 95% S_max
-    storage_under  [4] P exact    S after the hold >= 105% S_min
     storage_runout [4] P learned  S at every hour of the next DRAIN_HORIZON_H, if
                                   every action is held, >= 105% S_min: the reactors'
                                   predicted discharge against the downstream draw
@@ -45,9 +44,10 @@ Heads (constraint id in brackets; R = one per reactor, P = plant-wide):
 
 Plant-wide heads are sums of per-reactor terms, and KineticNet sees one reactor
 at a time, so the APN works for any number of reactors without retraining.
-The two storage-underflow heads split the work: storage_under is exact for the
-hold, storage_runout sees the tank running dry before the hold that does it,
-while speeding a batch into unload (time dim) can still refill it.
+Storage underflow has one head, storage_runout: its hourly path covers the
+current hold and sees the tank running dry before the hold that does it, while
+speeding a batch into unload (time dim) can still refill it.  An APN without
+KineticNet has no storage-underflow head.
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -96,7 +96,6 @@ HEADS = (
     HeadSpec("overflow", 1, True, True, 100.0, (1, 2, 3)),
     HeadSpec("underflow", 2, True, True, 100.0, (1, 2, 3)),
     HeadSpec("storage_over", 3, False, True, 100.0, (3,)),
-    HeadSpec("storage_under", 4, False, True, 3.0, (3,)),
     HeadSpec("storage_runout", 4, False, False, 3.0, (0, 3)),
     HeadSpec("titer_drain", 7, True, True, 30.0, (3,)),
     HeadSpec("purity", 8, True, False, 1.0, (0, 1, 2)),
@@ -245,7 +244,6 @@ class MultiHeadAPN(nn.Module):
             "underflow": (m_next - DRY_FLOOR_KG * (1.0 + UNDERFLOW_BUFFER)) / mmax
                          - off.get(2, 0.0),
             "storage_over": ((1.0 - STORAGE_BUFFER - off.get(3, 0.0)) * S_MAX - s_next) / S_MAX,
-            "storage_under": (s_next - S_MIN * (1.0 + STORAGE_BUFFER)) / S_MAX - off.get(4, 0.0),
         }
         # A discharge below the titer floor: the shortfall times how open the
         # valve is, so closing it is the (only) way back to zero.

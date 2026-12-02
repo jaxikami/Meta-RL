@@ -157,7 +157,7 @@ def check_projection(apn, snaps, rng):
     real plant still violate?  Raw actions are executed too, for context.
     """
     env = _make_env()
-    groups = {1: "reactor overflow", 3: "storage overflow", 4: "storage underflow",
+    groups = {1: "reactor overflow", 3: "storage overflow",
               "4h": f"storage run-out ({DRAIN_HORIZON_H} h, low tank)",
               9: f"heat cap ({HEAT_HORIZON_H} h)"}
     stat = {g: {"raw": 0, "cert": 0, "cert_viol": 0} for g in groups}
@@ -177,7 +177,7 @@ def check_projection(apn, snaps, rng):
         past = {1: bool(np.any(env.M > env.Mmax)), 3: env.S_mass > env.S_max}
         cert = {1: bool((h["overflow"] >= 0).all()) and not past[1],
                 3: bool(h["storage_over"] >= 0) and not past[3],
-                4: bool(h["storage_under"] >= 0), 9: bool(h["heat"] >= 0)}
+                9: bool(h["heat"] >= 0)}
         for g in past:
             stat[g]["past"] = stat[g].get("past", 0) + past[g]
         ids_raw, peak_raw, _ = _execute(env, internal, raw)

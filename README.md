@@ -260,8 +260,7 @@ PPO's settings:
 | `overflow` | 1 | reactor | exact: mass after the hold ≤ 95% Mmax | 100 | LF, C5, discharge |
 | `underflow` | 2 | reactor | exact: mass after the hold ≥ 105% of the dry floor | 100 | LF, C5, discharge |
 | `storage_over` | 3 | plant | exact: tank after the hold ≤ 95% S_MAX | 100 | discharge |
-| `storage_under` | 4 | plant | exact: tank after the hold ≥ 105% S_MIN | 3 | discharge |
-| `storage_runout` | 4 | plant | learned: smooth minimum of the tank over the next 20 h, every action held, ≥ 105% S_MIN | 3 | clock, discharge |
+| `storage_runout` | 4 | plant | learned: smooth minimum of the tank over the next 20 h (the current hold included), every action held, ≥ 105% S_MIN | 3 | clock, discharge |
 | `titer_drain` | 7 | reactor | exact: no discharge below 102% of the harvest spec | 30 | discharge |
 | `purity` | 8 | reactor | learned: harvest titer if the action is held ≥ 101% of spec | 1 | clock, LF, C5 |
 | `heat` | 9 | plant | learned: smooth peak of the 10 h heat-load profile ≤ 95% of the cap | 30 | clock, LF, C5 |
@@ -273,14 +272,16 @@ PPO's settings:
   tank. That output is masked by what the plant allows: only a reactor
   unloading, or in fermentation within 40 credits of unload (20 h on the
   fastest clock), discharges, and no more than its mass above the discharge
-  floor. The exact `storage_under` sees one hold. The run-out head sees the
-  tank running dry early enough that speeding a batch into unload can still
-  refill it. It
+  floor. The run-out head is the only storage-underflow head (the exact
+  one-hold head was removed on 2026-12-01, since the run-out path starts at the
+  current hold). It sees the tank running dry early enough that speeding a
+  batch into unload can still refill it. KineticNet
   is trained offline on vectorized-plant rollouts (`python -m
   metarl.apn.data`, then `python -m metarl.apn.train`; `python -m metarl
   train_apn` runs both, and training an arm runs them when the checkpoint is
   missing or predates a head, regenerating a dataset without the discharge
-  profile). Without it the APN runs its exact heads only, as Safe PPO does.
+  profile). Without it the APN runs its exact heads only, as Safe PPO does,
+  and has no storage-underflow head.
 - **L2, projection.** A closed-form, priority-weighted minimum-norm step on
   the short heads (three re-linearisations), then two passes on the
   containment heads (1, 2, 3) alone. Stage-locked dimensions never move, but

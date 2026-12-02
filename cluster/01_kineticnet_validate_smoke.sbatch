@@ -9,11 +9,13 @@
 #   4. run both smoke tests, so a broken environment stops the chain before
 #      it spends GPU hours.
 # Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 12:38 and 2.19 GB with a KineticNet retrain.
+# Narval (Dec 2026: A100, older CPUs than Rorqual's) measured 5:32 without a KineticNet retrain
+# and timed out at 15:20 with one (the retrain alone ~14 min), so 45 min.
 #SBATCH --job-name=metarl-01-apn-smoke
 #SBATCH --cpus-per-task=16
 # 2.5 GB, in MB: Slurm takes whole numbers.
 #SBATCH --mem=2560M
-#SBATCH --time=00:23:00
+#SBATCH --time=00:45:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
 workers 12

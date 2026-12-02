@@ -19,9 +19,9 @@ export PLANT_RUN_TAG="${PLANT_RUN_TAG:-fair}"
 # GPU memory cap for the process, in GiB: 14 GiB = 15.0 GB. Training measured
 # ~1.6 GB, so the cap only turns a runaway into an error.
 export PLANT_GPU_MEM_GB=14
-# Every job's --time is 1.5x the limit sized from Rorqual (its comment gives
-# the Rorqual measurement): Narval's older CPUs timed out step 1 at the
-# Rorqual limit, and the episodes run on the CPU.
+# Every job's --time is sized from Narval (Dec 2026), the slowest cluster run
+# so far (2-9x Rorqual: the episodes run on the CPU); its comment gives both
+# clusters' measurements.
 # Each training job sets PLANT_TIME_BUDGET_H just under its own time limit:
 # training then stops itself, saving its checkpoints and log as on an early
 # stop, before Slurm would kill it.

@@ -53,9 +53,9 @@ Each job's time and memory come from what it used on Rorqual (November 2026,
 `sacct`): the largest run of its kind, so steps 2 and 9 share saferl's
 numbers and steps 3, 10 and 11 meta's, rounded to 0.5 GB and (for jobs over
 an hour) 0.5 h. That leaves 9–23% headroom; the 1 GB floor gives the two
-smallest jobs more. Every time limit is then raised by half, because a
-cluster with older CPUs runs the episodes slower: on Narval, step 1 timed
-out at Rorqual's 15 min. Memory is unchanged. Every job stays under 13.5 h
+smallest jobs more. The time limits are now sized from Narval (December
+2026), which ran 2 to 9 times slower than Rorqual (below); on Rorqual the
+jobs finish far inside them. Memory is unchanged. Every job stays under 32 h
 and 14 GB. Training jobs get one H100 but cap their GPU
 memory at 14 GiB (15.0 GB) with `PLANT_GPU_MEM_GB`; training measured
 ~1.6 GB. Training has no resume, so each training job sets
@@ -114,19 +114,19 @@ create the folder (a job without it fails with no log).
 | step | script | runs | needs | resources, limit |
 |---|---|---|---|---|
 | 0 | `00_setup_env.sh` | builds `~/venvs/metarl` (login node) | — | — |
-| 1 | `01_kineticnet_validate_smoke.sbatch` | stale outputs deleted (`remove_stale.py`), KineticNet check (retrained only if missing or stale), `metarl.apn.validate`, both smoke tests | 0 | 16 CPU, 2.5 GB, 23 min |
-| 2 | `02_train_saferl.sbatch` | `python -m metarl train_saferl` | 1 | H100, 16 CPU, 10 GB, 4.5 h |
-| 3 | `03_train_meta.sbatch` | `python -m metarl train_meta` (warm start from step 2) | 2 | H100, 16 CPU, 12 GB, 6.75 h |
-| 4 | `04_evaluate.sbatch` | `python -m metarl evaluate` | 3 | 16 CPU, 11 GB, 9 min |
-| 5 | `05_z_informativeness.sbatch` | `python -m metarl z_informativeness` | 3 | 16 CPU, 1 GB, 17 min |
-| 6 | `06_five_reactor_calibrate.sbatch` | `python -m five_reactor calibrate` | 1 | 16 CPU, 1 GB, 3 min |
-| 7 | `07_five_reactor_train.sbatch` | array 0–1: `python -m five_reactor train meta5`, `... train meta5u` | 1 | H100, 16 CPU, 14 GB, 13.5 h each |
-| 8 | `08_five_reactor_evaluate.sbatch` | `python -m five_reactor evaluate` (both arms, paired), then `plot` | 7 | 16 CPU, 9.5 GB, 15 min |
-| 9 | `09_ablation_saferl.sbatch` | array 0–2: each seed's saferl (trained, evaluated) | 1 | H100, 16 CPU, 10 GB, 4.5 h each |
-| 10 | `10_ablation_factorial.sbatch` | array 0–11: `full`, `no_z`, `no_multitask`, `no_z_multitask` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 6.75 h each |
-| 11 | `11_ablation_layers.sbatch` | array 0–11: `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 6.75 h each |
-| 12 | `12_ablation_summary.sbatch` | `python -m metarl.ablation --summarize-only` (both designs) | 10, 11 | 2 CPU, 1 GB, 2 min |
-| 13 | `13_trajectories.sbatch` | `python -m metarl plot_trajectories`, median and best task | 4 | 4 CPU, 1.5 GB, 2 min |
+| 1 | `01_kineticnet_validate_smoke.sbatch` | stale outputs deleted (`remove_stale.py`), KineticNet check (retrained only if missing or stale), `metarl.apn.validate`, both smoke tests | 0 | 16 CPU, 2.5 GB, 45 min |
+| 2 | `02_train_saferl.sbatch` | `python -m metarl train_saferl` | 1 | H100, 16 CPU, 10 GB, 8 h |
+| 3 | `03_train_meta.sbatch` | `python -m metarl train_meta` (warm start from step 2) | 2 | H100, 16 CPU, 12 GB, 30 h |
+| 4 | `04_evaluate.sbatch` | `python -m metarl evaluate` | 3 | 16 CPU, 11 GB, 2 h |
+| 5 | `05_z_informativeness.sbatch` | `python -m metarl z_informativeness` | 3 | 16 CPU, 1 GB, 40 min |
+| 6 | `06_five_reactor_calibrate.sbatch` | `python -m five_reactor calibrate` | 1 | 16 CPU, 1 GB, 30 min |
+| 7 | `07_five_reactor_train.sbatch` | array 0–1: `python -m five_reactor train meta5`, `... train meta5u` | 1 | H100, 16 CPU, 14 GB, 30 h each |
+| 8 | `08_five_reactor_evaluate.sbatch` | `python -m five_reactor evaluate` (both arms, paired), then `plot` | 7 | 16 CPU, 9.5 GB, 2 h |
+| 9 | `09_ablation_saferl.sbatch` | array 0–2: each seed's saferl (trained, evaluated) | 1 | H100, 16 CPU, 10 GB, 8 h each |
+| 10 | `10_ablation_factorial.sbatch` | array 0–11: `full`, `no_z`, `no_multitask`, `no_z_multitask` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 32 h each |
+| 11 | `11_ablation_layers.sbatch` | array 0–11: `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 32 h each |
+| 12 | `12_ablation_summary.sbatch` | `python -m metarl.ablation --summarize-only` (both designs) | 10, 11 | 2 CPU, 1 GB, 10 min |
+| 13 | `13_trajectories.sbatch` | `python -m metarl plot_trajectories`, median and best task | 4 | 4 CPU, 1.5 GB, 30 min |
 
 Step 13 draws the three scenarios where meta-RL gains most on average, on
 their median-gain task (a typical episode) and their best one; to draw
@@ -149,6 +149,19 @@ Measured on Rorqual (one H100, 16 cores), the run of November 2026:
 
 The whole run took about 60 GPU-hours (36 jobs), most of it the ablation's
 24 runs.
+
+Measured on Narval (one A100, 16 cores, older CPUs), the run of December 2026:
+- saferl: 7–10 s per iteration, 2.9 h for 1,300 iterations; an ablation
+  seed's evaluation took another 1.4 h.
+- meta: 23 s per iteration in the warm-up and 57 s after it (the held-out
+  checks then run every 10 iterations), so ~19 h for 1,300 iterations. The
+  6.45 h budget stopped it at 576.
+- The five-reactor arms: meta5 21–26 s per iteration (diverged at 860),
+  meta5u 44–51 s (stopped by its budget at 1,010).
+- The evaluation, the calibration and the five-reactor evaluation ran past
+  Rorqual's limits; the latent test took 13 min.
+
+At those speeds the full ablation takes about 700 GPU-hours.
 
 ## 3. Check each job
 

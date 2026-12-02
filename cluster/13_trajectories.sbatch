@@ -9,11 +9,12 @@
 # overwrites the figure, so each pick runs into its own folder) and
 # results/log/<tag>/trajectories_<pick>.json.
 # Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 0:43 and 1.38 GB.
+# Narval (Dec 2026: A100, older CPUs than Rorqual's): 30 min.
 #SBATCH --job-name=metarl-13-trajectories
 #SBATCH --cpus-per-task=4
 # 1.5 GB, in MB: Slurm takes whole numbers.
 #SBATCH --mem=1536M
-#SBATCH --time=00:02:00
+#SBATCH --time=00:30:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
 banner

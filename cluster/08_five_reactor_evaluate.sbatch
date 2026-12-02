@@ -4,12 +4,13 @@
 # the figures. Needs both tasks of step 7.
 # Sized from Rorqual (Nov 2026), one arm: measured 3:43 and 7.74 GB. The arms
 # run one after the other, so the memory stays and the time doubles: 9.5 GB
-# and 10 min; x1.5 for slower clusters (env.sh), 15 min.
+# and 10 min.
+# Narval (Dec 2026: A100, older CPUs than Rorqual's) timed out at 15 min, so 2 h.
 #SBATCH --job-name=metarl-08-five-eval
 #SBATCH --cpus-per-task=16
 # 9.5 GB, in MB: Slurm takes whole numbers.
 #SBATCH --mem=9728M
-#SBATCH --time=00:15:00
+#SBATCH --time=02:00:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
 workers 14

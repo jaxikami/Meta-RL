@@ -25,3 +25,6 @@ five_reactor/results/
 # Slurm job logs (cluster/).
 slurm_logs/
 *.out
+
+# Narval run outputs, copied back (cluster/README.md section 4).
+narval_fair/

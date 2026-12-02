@@ -6,7 +6,7 @@
 #SBATCH --job-name=metarl-12-abl-summary
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=1088M
-#SBATCH --time=00:01:00
+#SBATCH --time=00:02:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
 source cluster/ablation.sh

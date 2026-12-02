@@ -8,18 +8,18 @@
 # failed (KeyError('meta5')) and it stopped at iteration 550 on a noisy reward.
 # Now 10 live workers (~0.65 GB each) and a 1,300-iteration floor: ~6.5 GB more
 # and several hours longer, so 14 GB and 9 h per arm until a measured run
-# resizes it.
+# resizes it; x1.5 for slower clusters (env.sh), 13.5 h.
 #SBATCH --job-name=metarl-07-five-train
 #SBATCH --array=0-1
 #SBATCH --gpus=h100:1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=14400M
-#SBATCH --time=09:00:00
+#SBATCH --time=13:30:00
 #SBATCH --output=slurm_logs/%x-%A_%a.out
 source cluster/env.sh
 # Training stops itself here, inside the time limit, with its evaluation
 # (if any) still to run.
-export PLANT_TIME_BUDGET_H=8.8
+export PLANT_TIME_BUDGET_H=13.2
 # Five reactors make each replay row ~5/3 as large (a full buffer ~3 GB), so
 # fewer workers than the three-reactor jobs.
 workers 10

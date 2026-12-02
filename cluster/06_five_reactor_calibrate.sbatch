@@ -7,7 +7,7 @@
 #SBATCH --job-name=metarl-06-five-calibrate
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=1088M
-#SBATCH --time=00:02:00
+#SBATCH --time=00:03:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
 workers 14

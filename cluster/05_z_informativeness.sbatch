@@ -5,7 +5,7 @@
 #SBATCH --job-name=metarl-05-z-test
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=1088M
-#SBATCH --time=00:11:00
+#SBATCH --time=00:17:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
 workers 14

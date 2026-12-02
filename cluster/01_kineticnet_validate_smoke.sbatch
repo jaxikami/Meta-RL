@@ -13,7 +13,7 @@
 #SBATCH --cpus-per-task=16
 # 2.5 GB, in MB: Slurm takes whole numbers.
 #SBATCH --mem=2560M
-#SBATCH --time=00:15:00
+#SBATCH --time=00:23:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
 workers 12

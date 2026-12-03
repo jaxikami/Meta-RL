@@ -16,7 +16,6 @@ arms differ only in what training tells them:
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
-import time
 from collections import deque
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
@@ -212,7 +211,6 @@ def train(iterations=None, arm=ARM):
         iterations: Override META_ITERATIONS (the smoke test runs a few).
         arm: ARM (knows the change) or ARM_UNAWARE (trained without it).
     """
-    t_start = time.monotonic()
     spec = SPECS[arm]
     knows = KNOWS_CHANGE[arm]
     magnitudes = heldout_magnitudes(arm)
@@ -315,7 +313,7 @@ def train(iterations=None, arm=ARM):
                         and reason.startswith("plateaued")):
                     stop = False
         if not stop:
-            reason = time_budget_stop(t_start)
+            reason = time_budget_stop()
             stop = bool(reason)
 
         if stats is not None:

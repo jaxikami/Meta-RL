@@ -26,10 +26,26 @@ TRACE_FIELDS = ("act_traj", "probe_traj", "storage_traj")
 _WORKER_AGENTS = {}
 
 
+# Thread-pool sizes a spawned worker's libraries read when they load. The
+# workers run in parallel, one per core, so each gets one thread of every
+# pool, not only torch's intra-op one: on Narval (Dec 2026) workers that
+# inherited the jobs' OMP_NUM_THREADS=4 evaluated 15-35x slower than on
+# Rorqual (saferl's 4,600 episodes on 12 workers: 4,746-9,853 s against
+# 278-338 s), while training slowed only 2x.
+_WORKER_THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                       "MKL_NUM_THREADS", "FLEXIBLAS_NUM_THREADS",
+                       "BLIS_NUM_THREADS", "NUMBA_NUM_THREADS")
+
+
 def _rollout_worker_init(arm_modules=()):
-    """Worker setup: one torch thread each, since the workers run in parallel,
-    and the modules that register arms outside metarl (``ARM_MODULES``)."""
+    """Worker setup: one thread of every pool each, since the workers run in
+    parallel, and the modules that register arms outside metarl
+    (``ARM_MODULES``)."""
     torch.set_num_threads(1)
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:                                  # pragma: no cover
+        pass                                    # already started: keep it
     for name in arm_modules:
         importlib.import_module(name)
 
@@ -80,8 +96,13 @@ class RolloutPool:
         import multiprocessing as mp
         from concurrent.futures import ProcessPoolExecutor
         self.arm = None if arm is None else get_arm(arm).name
-        self._prev_device = os.environ.get("PLANT_DEVICE")
+        # The workers spawn on demand and copy os.environ when they do, so
+        # these hold for the pool's lifetime. The main process's libraries
+        # have read theirs already.
+        self._prev_env = {k: os.environ.get(k)
+                          for k in ("PLANT_DEVICE",) + _WORKER_THREAD_VARS}
         os.environ["PLANT_DEVICE"] = "cpu"
+        os.environ.update({k: "1" for k in _WORKER_THREAD_VARS})
         self._ex = ProcessPoolExecutor(
             max_workers=int(workers), mp_context=mp.get_context("spawn"),
             initializer=_rollout_worker_init,
@@ -135,9 +156,26 @@ class RolloutPool:
                 for j in jobs]
 
     def close(self):
-        """Shut the workers down and restore PLANT_DEVICE."""
+        """Shut the workers down and restore PLANT_DEVICE and the thread
+        variables."""
         self._ex.shutdown(wait=True)
-        if self._prev_device is None:
-            os.environ.pop("PLANT_DEVICE", None)
-        else:
-            os.environ["PLANT_DEVICE"] = self._prev_device
+        for k, v in self._prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def gather(futures, label, n_lines=10):
+    """The results of ``futures`` in order, printing progress about
+    ``n_lines`` times as they complete (elapsed time and an estimate of what
+    is left), so a slow evaluation shows its pace in a job log."""
+    import time
+    from concurrent.futures import as_completed
+    n, t0, step = len(futures), time.time(), max(1, len(futures) // n_lines)
+    for k, _ in enumerate(as_completed(futures), 1):
+        if k % step == 0 and k < n:
+            dt = time.time() - t0
+            print(f"[{label}] {k}/{n} jobs in {dt:.0f}s, "
+                  f"~{dt * (n - k) / k:.0f}s left", flush=True)
+    return [f.result() for f in futures]

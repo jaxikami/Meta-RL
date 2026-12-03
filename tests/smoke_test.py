@@ -1631,6 +1631,49 @@ def check_selection_logic():
     print("  selection logic OK")
 
 
+def check_cerl_stages():
+    """saferl trains in two stages and the shared shield follows them."""
+    from metarl.training import train as train_module
+    from metarl.training.arms import (ARMS, ARM_ORDER, arm_paths, warm_sources,
+                                      install_shared_shield)
+    from metarl.training.config import EVAL_SHARED_SHIELD
+    assert ARM_ORDER == ("saferl", "meta"), ARM_ORDER
+    assert warm_sources("saferl_scratch") == []
+    assert warm_sources("saferl") == ["saferl_scratch"]
+    assert warm_sources("meta") == ["saferl", "saferl_scratch"]
+    scratch, stage2 = ARMS["saferl_scratch"], ARMS["saferl"]
+    assert not scratch.warm_start and not stage2.use_context
+    assert not stage2.multitask
+    assert all(getattr(scratch, k) == getattr(stage2, k)
+               for k in ("lagrangian", "action_mask", "apn", "apn_soft"))
+    # Both stages refine the shield the evaluation shares (saferl's), so
+    # neither looks for a saferl checkpoint to install.
+    assert EVAL_SHARED_SHIELD == "saferl"
+
+    class _Agent:
+        kinetic = object()
+    for arm in ("saferl_scratch", "saferl"):
+        assert install_shared_shield(_Agent(), ARMS[arm]) is None, arm
+    # A missing stage 1 trains first; a trained one is skipped.
+    calls = []
+    with mock.patch.object(train_module, "_train",
+                           side_effect=lambda a: calls.append(
+                               getattr(a, "name", a))):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {a: tuple(os.path.join(tmp, os.path.basename(p))
+                              for p in arm_paths(a)) for a in ARMS}
+            with mock.patch.object(train_module, "arm_paths",
+                                   side_effect=lambda a: paths[a]):
+                train_module.train_with_sources("saferl")
+                assert calls == ["saferl_scratch", "saferl"], calls
+                calls.clear()
+                open(paths["saferl_scratch"][1], "wb").close()
+                train_module.train_with_sources("saferl")
+                assert calls == ["saferl"], calls
+    print("  CERL stages OK (saferl = stage 2 from saferl_scratch's best; "
+          "a missing stage trains first; both refine the shared shield)")
+
+
 def main():
     t0 = time.time()
     print("=" * 70 + "\nPLANT SMOKE TEST\n" + "=" * 70)
@@ -1659,6 +1702,7 @@ def main():
     check_warm_start_and_gate()
     check_shield()
     check_selection_logic()
+    check_cerl_stages()
     check_branched_rollouts_and_pool()
     print(f"\nALL SMOKE CHECKS PASSED ({time.time() - t0:.0f}s)")
 

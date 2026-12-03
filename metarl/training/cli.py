@@ -27,7 +27,10 @@ axes.
 Run ``python -m metarl <mode>`` from the repository root. Modes (default
 ``MODE``):
 
-    train_saferl       train the safe-RL arm on the nominal task
+    train_saferl       train the safe-RL arm on the nominal task, in two
+                       stages: saferl_scratch (skipped when trained), then
+                       saferl from its best checkpoint
+    train_saferl_scratch  stage 1 alone
     train_meta         meta-train PEARL over the disturbed task pool
     train_apn          generate the APN's KineticNet data and train it
     evaluate           every arm on every scenario, both metric axes
@@ -58,7 +61,7 @@ from metarl.agent.common import LATENT_DIM
 from metarl.training.config import (MODE, SEED, USE_FILM, AUX_MODE,
                                     POLICY_DIR, LOG_DIR)
 from metarl.training.arms import ARMS, ARM_ORDER
-from metarl.training.train import _train
+from metarl.training.train import train_with_sources
 from metarl.training.evaluate import evaluate
 from metarl.training.plots import plot_eval, plot_training_curves
 from metarl.training.z_informativeness import z_informativeness
@@ -78,9 +81,11 @@ def main(argv):
                                 for a in ARM_ORDER))
     print(f"APN learned heads: {KINETIC_PATH}")
 
-    known = {f"train_{a}": a for a in ARM_ORDER}
+    # Every arm, the compared ones and the stages they start from
+    # (saferl_scratch); each trains any missing source first.
+    known = {f"train_{a}": a for a in ARMS if not a.startswith("abl_")}
     if mode in known:
-        _train(known[mode])
+        train_with_sources(known[mode])
     elif mode == "train_apn":
         from metarl.training.arms import _train_kinetic
         _train_kinetic()
@@ -107,7 +112,7 @@ def main(argv):
         plot_trajectories(argv[2:] or None)
     elif mode == "all":
         for a in ARM_ORDER:
-            _train(a)
+            train_with_sources(a)
         evaluate()
         z_informativeness()
     else:

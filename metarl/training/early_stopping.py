@@ -11,10 +11,18 @@ import numpy as np
 from metarl.training.config import TIME_BUDGET_H
 
 
-def time_budget_stop(t_start):
-    """The stop reason once a run started at ``t_start`` (time.monotonic()) has
-    used its PLANT_TIME_BUDGET_H, else an empty string."""
-    if TIME_BUDGET_H > 0 and time.monotonic() - t_start > TIME_BUDGET_H * 3600.0:
+# PLANT_TIME_BUDGET_H counts from the start of the process, not of one
+# training run: a cluster job that trains both CERL stages (train_saferl), or
+# trains and then evaluates (the ablation), stops training against the same
+# clock as its Slurm time limit.
+_PROCESS_START = time.monotonic()
+
+
+def time_budget_stop():
+    """The stop reason once this process has used its PLANT_TIME_BUDGET_H,
+    else an empty string."""
+    if (TIME_BUDGET_H > 0
+            and time.monotonic() - _PROCESS_START > TIME_BUDGET_H * 3600.0):
         return f"time budget of {TIME_BUDGET_H:g} h reached (PLANT_TIME_BUDGET_H)"
     return ""
 

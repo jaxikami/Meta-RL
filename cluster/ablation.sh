@@ -11,7 +11,7 @@
 FACTORIAL_CONFIGS=(full no_z no_multitask no_z_multitask)
 LAYER_CONFIGS=(no_lagrangian no_mask no_apn no_warmstart)
 SEEDS=(0 1 2)
-ABL_TAG="${ABL_TAG:-ablation_fair}"
+ABL_TAG="${ABL_TAG:-ablation_fair2}"
 
 # Every run trains and then evaluates in the same job (46 scenarios x 100
 # tasks in the worker pool, a few minutes): steps 9-11 set their training

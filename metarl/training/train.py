@@ -2,7 +2,6 @@
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
-import time
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -57,7 +56,7 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS,
                                     EVAL_SHARED_SHIELD, SCRATCH_MIN_ITERS)
 from metarl.training.arms import (arm_paths, get_arm, _build_agent,
-                                  install_shared_shield)
+                                  install_shared_shield, warm_sources)
 from metarl.training.early_stopping import EarlyStopper, time_budget_stop
 from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool,
                                    corner_risk, make_corner_tasks,
@@ -473,13 +472,31 @@ def _postfix(spec, agent, stats, pstats, avg_r, avg_v, ho, regress, stopper):
     return post
 
 
+def train_with_sources(arm):
+    """Train ``arm``, first training any warm-start source it lacks.
+
+    ``train_saferl`` thus runs both CERL stages, or only the second when
+    ``saferl_scratch`` is already trained (copy an earlier from-scratch
+    saferl's checkpoints in as ``saferl_scratch{,_best}.pth`` to reuse it).
+
+    Returns:
+        The trained agent.
+    """
+    for src in reversed(warm_sources(arm)):
+        final_path, best_path = arm_paths(src)
+        if not (os.path.exists(best_path) or os.path.exists(final_path)):
+            print(f"[{get_arm(arm).label}] {src} is not trained yet "
+                  f"({best_path}): training it first")
+            _train(src)
+    return _train(arm)
+
+
 def _train(arm):
     """Train one arm; every switch comes from its ``ArmSpec``.
 
     Returns:
         The trained agent.
     """
-    t_start = time.monotonic()
     spec = get_arm(arm)
     label = spec.label
     n_collect = (META_COLLECT_EPISODES_PER_ITER if spec.multitask
@@ -635,7 +652,7 @@ def _train(arm):
             if stop and it < min_stop_it and reason.startswith("plateaued"):
                 stop = False
         if not stop:
-            reason = time_budget_stop(t_start)
+            reason = time_budget_stop()
             stop = bool(reason)
 
         if stats is not None:

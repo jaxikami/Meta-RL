@@ -30,7 +30,7 @@ from metarl.training.arms import (ARMS, ARM_ORDER, CONTRASTS, arm_paths,
 from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool,
                                    as_fault_schedule, pattern_schedule)
 from metarl.training.rollouts import scenario_rollouts
-from metarl.training.workers import RolloutPool
+from metarl.training.workers import RolloutPool, gather
 from metarl.training.metrics import (latent_separability, gate_opening,
                                      gate_opening_in_stage, _finite_mean,
                                      _paired_delta, _verdict_sign, _fmt_delta,
@@ -508,7 +508,11 @@ def _scenario_rows_pooled(agents, arms, groups, scenarios, n_eps):
             agents[arm], tasks, [scenarios[n]["dist"] for n in names],
             EVAL_Z_MODE, [scenario_probe(n) is not None for n in names],
             arm=arm) for arm, tasks, names in plan]
-        per_task = [[f.result() for f in fs] for fs in futures]
+        flat = gather([f for fs in futures for f in fs], "eval")
+        per_task, k = [], 0
+        for fs in futures:
+            per_task.append(flat[k:k + len(fs)])
+            k += len(fs)
     except Exception as exc:                              # pragma: no cover
         print(f"[eval] worker pool failed ({exc!r}); running in-process")
         return None

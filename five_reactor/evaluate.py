@@ -45,7 +45,7 @@ from metarl.training.rollouts import (_advance, _episode_metrics,
                                       _start_episode)
 from metarl.training.tasks import (make_arm_env, make_task_pool,
                                    seed_everything)
-from metarl.training.workers import RolloutPool, _worker_agent
+from metarl.training.workers import RolloutPool, _worker_agent, gather
 from five_reactor.arms import SPECS
 from five_reactor.change import (change_onset, change_schedule, in_support,
                                  sample_eval_magnitudes, sample_magnitude)
@@ -161,7 +161,7 @@ def _all_rows(arm, env, agent, tasks, draws):
             weights = agent.rollout_weights()
             futures = [pool._ex.submit(_task_job, (arm, weights, t, d, i))
                        for i, (t, d) in enumerate(zip(tasks, draws))]
-            return [f.result() for f in futures]
+            return gather(futures, f"eval {arm}")
         except Exception as exc:                          # pragma: no cover
             print(f"[eval] worker pool failed ({exc!r}); running in-process")
         finally:

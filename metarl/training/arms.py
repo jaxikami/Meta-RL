@@ -81,12 +81,28 @@ class ArmSpec:
         return s
 
 
+# The CERL arm trains in two stages. From a random initialization its held-out
+# score peaks and then drifts: on Narval (Dec 2026) saferl peaked at iteration
+# 290 and collapsed at ~1,000 (training episodes 0 -> 79 violations while the
+# critic's Q held), and seed 1 dipped twice. Trained on from that best
+# checkpoint with the warm start's stabilizers (history frozen, anchor, L2-SP
+# toward the source, no-regression selection), the same policy improved by
+# +5.1 / +2.1 / +0.0% (seeds 0, 2, 1) over 1,300-1,690 iterations without a
+# collapse. saferl is that second stage, so meta starts from a converged CERL
+# agent and is compared against it.
 ARMS = {
+    "saferl_scratch": ArmSpec(
+        "saferl_scratch", "SAFERL_SCRATCH", multitask=False,
+        use_context=False, lagrangian=True, action_mask=True, apn=True,
+        apn_soft=False,
+        blurb="CERL, stage 1: from a random initialization on the nominal "
+              "regime"),
     "saferl": ArmSpec(
         "saferl", "SAFERL", multitask=False, use_context=False,
         lagrangian=True, action_mask=True, apn=True, apn_soft=False,
+        warm_start="saferl_scratch",
         blurb="constrained RL on the nominal regime: duals + stage mask + "
-              "action projection"),
+              "action projection (stage 2: trained on from stage 1's best)"),
     "meta": ArmSpec(
         "meta", "META", multitask=True, use_context=True,
         lagrangian=True, action_mask=True, apn=True, apn_soft=False,
@@ -127,8 +143,18 @@ def get_arm(arm):
         return arm
     if arm not in ARMS:
         raise SystemExit(f"unknown arm {arm!r}; expected one of "
-                         f"{', '.join(ARM_ORDER)}")
+                         f"{', '.join(ARMS)}")
     return ARMS[arm]
+
+
+def warm_sources(arm):
+    """The arms ``arm`` warm-starts from, nearest first (meta: saferl,
+    saferl_scratch)."""
+    out, src = [], get_arm(arm).warm_start
+    while src:
+        out.append(src)
+        src = get_arm(src).warm_start
+    return out
 
 
 def _train_kinetic():
@@ -259,13 +285,16 @@ def install_shared_shield(agent, spec):
 
     Returns:
         The checkpoint path, or None when nothing is shared: no shared
-        shield, ``spec`` is its source, or the agent has no KineticNet.
+        shield, ``spec`` is its source or one of the source's own warm-start
+        stages (saferl_scratch, which refines the KineticNet saferl carries
+        on), or the agent has no KineticNet.
 
     Raises:
         SystemExit: If the source arm has no checkpoint with a KineticNet.
     """
     src = EVAL_SHARED_SHIELD
-    if src is None or spec.name == src or agent.kinetic is None:
+    if (src is None or agent.kinetic is None
+            or spec.name in [src] + warm_sources(src)):
         return None
     final_path, best_path = arm_paths(src)
     order = ((best_path, final_path) if EVAL_CHECKPOINT == "best"

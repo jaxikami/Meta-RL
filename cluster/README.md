@@ -1,5 +1,16 @@
 # Every run behind the manuscript, on Rorqual
 
+**The `fair2` rerun (2026-12-03).** On Narval, the `fair` saferl peaked at
+iteration 290 and collapsed at ~1,000, so meta started from, and was compared
+against, an early and unstable CERL agent. saferl now trains in two stages
+(`saferl_scratch`, then `saferl` from its best checkpoint with the warm
+start's stabilizers; see `metarl/training/arms.py`), so every agent that
+depends on it is retrained under the new tags `fair2` and `ablation_fair2`.
+The five-reactor arms retrain too, so meta5 and meta5u come from the same
+code. Rollout workers are now held to one thread of every pool, which
+Narval's 15-35x slower evaluations pointed to, and the evaluations print
+their progress.
+
 **The `fair` rerun (after 2026-11-29).** The `runout` run exposed code faults
 that changed what it measured: meta trained and was selected on its own
 refined shield (the evaluation swaps in saferl's), the five-reactor workers
@@ -35,12 +46,12 @@ These jobs produce every result the manuscript reports:
 | manuscript | steps | output |
 |---|---|---|
 | APN heads, accuracy and certificates (architecture, Table of heads) | 1 | step 1's log in `slurm_logs/`, `am_plot/am_validation.png` |
-| Case study 1: CERL vs meta-RL on T1a, T1b, T2, T3 | 2, 3, 4 | `results/log/fair/eval_summary.json` (its `corrected` tests), `results/plot/fair/` |
-| Case study 1: detection (gate, decoded parameters, latent z) | 5 | `results/log/fair/z_informativeness.json` |
-| Case study 1: schedule (Gantt) and control charts of both agents on one task per scenario | 13 | `results/plot/fair/trajectories_{median,best}/` |
-| Case study 2: choice of the structural error ΔC (scripted recipes) | 6 | `five_reactor/results/log/fair/calibration.json` |
+| Case study 1: CERL vs meta-RL on T1a, T1b, T2, T3 | 2, 3, 4 | `results/log/fair2/eval_summary.json` (its `corrected` tests), `results/plot/fair2/` |
+| Case study 1: detection (gate, decoded parameters, latent z) | 5 | `results/log/fair2/z_informativeness.json` |
+| Case study 1: schedule (Gantt) and control charts of both agents on one task per scenario | 13 | `results/plot/fair2/trajectories_{median,best}/` |
+| Case study 2: choice of the structural error ΔC (scripted recipes) | 6 | `five_reactor/results/log/fair2/calibration.json` |
 | Case study 2: meta-RL trained with vs without the known change (and adaptive vs frozen z), both test cases | 7, 8 | `five_reactor/results/` |
-| Component ablation: z x multi-task factorial (the introduction's TODO) | 9, 10, 12 | `results/log/ablation_fair/summary.csv`, `results/plot/ablation_fair/` |
+| Component ablation: z x multi-task factorial (the introduction's TODO) | 9, 10, 12 | `results/log/ablation_fair2/summary.csv`, `results/plot/ablation_fair2/` |
 | Layer ablation: meta without the Lagrangian, the stage mask, the APN or the warm start (contribution 1) | 9, 11, 12 | the same summary, rows `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` |
 
 Both ablation designs run over seeds 0–2 and share each seed's `saferl` and
@@ -115,14 +126,14 @@ create the folder (a job without it fails with no log).
 |---|---|---|---|---|
 | 0 | `00_setup_env.sh` | builds `~/venvs/metarl` (login node) | — | — |
 | 1 | `01_kineticnet_validate_smoke.sbatch` | stale outputs deleted (`remove_stale.py`), KineticNet check (retrained only if missing or stale), `metarl.apn.validate`, both smoke tests | 0 | 16 CPU, 2.5 GB, 45 min |
-| 2 | `02_train_saferl.sbatch` | `python -m metarl train_saferl` | 1 | H100, 16 CPU, 10 GB, 8 h |
+| 2 | `02_train_saferl.sbatch` | `python -m metarl train_saferl` (stage 1 `saferl_scratch`, then stage 2 `saferl` from its best) | 1 | H100, 16 CPU, 10 GB, 11 h |
 | 3 | `03_train_meta.sbatch` | `python -m metarl train_meta` (warm start from step 2) | 2 | H100, 16 CPU, 12 GB, 30 h |
-| 4 | `04_evaluate.sbatch` | `python -m metarl evaluate` | 3 | 16 CPU, 11 GB, 2 h |
+| 4 | `04_evaluate.sbatch` | `python -m metarl evaluate` | 3 | 16 CPU, 11 GB, 10 h |
 | 5 | `05_z_informativeness.sbatch` | `python -m metarl z_informativeness` | 3 | 16 CPU, 1 GB, 40 min |
 | 6 | `06_five_reactor_calibrate.sbatch` | `python -m five_reactor calibrate` | 1 | 16 CPU, 1 GB, 30 min |
 | 7 | `07_five_reactor_train.sbatch` | array 0–1: `python -m five_reactor train meta5`, `... train meta5u` | 1 | H100, 16 CPU, 14 GB, 30 h each |
-| 8 | `08_five_reactor_evaluate.sbatch` | `python -m five_reactor evaluate` (both arms, paired), then `plot` | 7 | 16 CPU, 9.5 GB, 2 h |
-| 9 | `09_ablation_saferl.sbatch` | array 0–2: each seed's saferl (trained, evaluated) | 1 | H100, 16 CPU, 10 GB, 8 h each |
+| 8 | `08_five_reactor_evaluate.sbatch` | `python -m five_reactor evaluate` (both arms, paired), then `plot` | 7 | 16 CPU, 9.5 GB, 10 h |
+| 9 | `09_ablation_saferl.sbatch` | array 0–2: each seed's saferl (both stages, trained, evaluated) | 1 | H100, 16 CPU, 10 GB, 14 h each |
 | 10 | `10_ablation_factorial.sbatch` | array 0–11: `full`, `no_z`, `no_multitask`, `no_z_multitask` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 32 h each |
 | 11 | `11_ablation_layers.sbatch` | array 0–11: `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` x seeds 0–2 | 9 | H100, 16 CPU, 12 GB, 32 h each |
 | 12 | `12_ablation_summary.sbatch` | `python -m metarl.ablation --summarize-only` (both designs) | 10, 11 | 2 CPU, 1 GB, 10 min |
@@ -179,13 +190,13 @@ At those speeds the full ablation takes about 700 GPU-hours.
 
 ## 4. Copy the results back
 
-Outputs carry the run tag `fair` (set `PLANT_RUN_TAG` before submitting to
-change it) and `ablation_fair` (`ABL_TAG`):
+Outputs carry the run tag `fair2` (set `PLANT_RUN_TAG` before submitting to
+change it) and `ablation_fair2` (`ABL_TAG`):
 
-- `policy/fair/` and `policy/ablation_fair/seed*/`: checkpoints.
-- `results/log/{fair,ablation_fair}/` and `results/plot/{fair,ablation_fair}/`: logs,
+- `policy/fair2/` and `policy/ablation_fair2/seed*/`: checkpoints.
+- `results/log/{fair2,ablation_fair2}/` and `results/plot/{fair2,ablation_fair2}/`: logs,
   evaluations and figures.
-- `five_reactor/policy/fair/` and `five_reactor/results/`: the five-reactor
+- `five_reactor/policy/fair2/` and `five_reactor/results/`: the five-reactor
   study.
 - `am_plot/am_validation.png`: the APN validation figure.
 - `slurm_logs/`: the job logs (step 1's holds the APN validation numbers).

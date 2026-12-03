@@ -46,17 +46,19 @@ What the switches cannot separate:
     ``no_warmstart`` both remove it. ``ADAPT = meta - saferl`` bundles the
     disturbed distribution and inference; ``--design factorial --components
     z multitask`` splits it: full, no_z, no_multitask and no_z_multitask
-    (saferl fine-tuned on the nominal task under meta's anchor), each read
-    against the saferl reference row.
+    (saferl trained on again on the nominal task under meta's anchor, which
+    is how saferl's own second stage trains, so it should add little), each
+    read against the saferl reference row.
 
 Protocol:
     Seed k runs under the run tag ``<tag>/seed<k>`` (``PLANT_SEED``,
     ``PLANT_RUN_TAG``): checkpoints in ``policy/<tag>/seed<k>/``, logs in
     ``results/log/<tag>/seed<k>/``. The seed's saferl, the warm-start source
-    and the reference row, trains there first with the study's protocol
-    unless it is already there (copy ``policy/saferl.pth`` and
-    ``saferl_best.pth`` in to reuse one). Each variant then trains with
-    ``metarl.training.train._train`` unchanged: the same collection, updates,
+    and the reference row, trains there first with the study's protocol, in
+    its two stages (saferl_scratch, then saferl), unless it is already there
+    (copy ``saferl{,_best}.pth`` in to reuse one, or
+    ``saferl_scratch{,_best}.pth`` to train only stage 2). Each variant then
+    trains with ``metarl.training.train._train`` unchanged: the same collection, updates,
     held-out checks, feasibility gate, no-regression selection (warm-started
     variants) and early stopping as meta, so variants can stop after
     different numbers of iterations; summary.csv reports them. ``--budget N``
@@ -399,7 +401,7 @@ def _run(name, eval_episodes, budget, eval_only):
         # No "train" section yet: a run interrupted from here retrains.
         _write_json(path, record)
         t0 = time.time()
-        train_module._train(spec)
+        train_module.train_with_sources(spec)
         log = _read_json(log_path)
         record["train"] = {
             "hours": (time.time() - t0) / 3600.0,

@@ -16,9 +16,9 @@ Components (all on in ``full``, which is ``ARMS["meta"]``):
     multitask   The disturbed training distribution: a fresh prior task every
                 episode and mid-episode faults. Ablated by
                 ``multitask=False``: meta's machinery trained on the nominal
-                task only. Its gate's detector never sees a fault, and its
-                held-out selection runs the undisturbed checks only, as
-                saferl's does.
+                task only, acting without a gate (its detector would never
+                see a fault, so saferl would act everywhere). Its held-out
+                selection runs the undisturbed checks only, as saferl's does.
     lagrangian  Adaptive dual multipliers. Ablated by ``lagrangian=False``:
                 Fermentation-PPO's no-Lagrangian case study, the duals frozen
                 at 0 and fixed per-violation penalties instead. The soft walls
@@ -41,9 +41,9 @@ Components (all on in ``full``, which is ``ARMS["meta"]``):
                 its base) and no-regression selection.
 
 What the switches cannot separate:
-    The adaptation gate is on exactly when z and the warm start both are
-    (``arm_gated``), so it has no switch of its own; ``no_z`` and
-    ``no_warmstart`` both remove it. ``ADAPT = meta - saferl`` bundles the
+    The adaptation gate is on exactly when z, the warm start and the
+    multi-task distribution all are (``arm_gated``), so it has no switch of
+    its own; ``no_z``, ``no_multitask`` and ``no_warmstart`` all remove it. ``ADAPT = meta - saferl`` bundles the
     disturbed distribution and inference; ``--design factorial --components
     z multitask`` splits it: full, no_z, no_multitask and no_z_multitask
     (saferl trained on again on the nominal task under meta's anchor, which

@@ -253,9 +253,15 @@ def _build_agent(env, arm, train_apn_if_missing=False, quiet=False):
 
 
 def arm_gated(arm):
-    """Whether an arm acts through the adaptation gate (warm-started context arm)."""
+    """Whether an arm acts through the adaptation gate.
+
+    Only a warm-started context arm trained on the disturbed pool. The gate's
+    detector is fitted to the fault flag, so nominal-only training never
+    opens it: in the Narval ablation (Dec 2026) no_multitask's gate stayed at
+    0.00 and every seed evaluated digit for digit as its saferl.
+    """
     spec = get_arm(arm)
-    return bool(spec.use_context and spec.warm_start)
+    return bool(spec.use_context and spec.warm_start and spec.multitask)
 
 
 def _load_preferring_best(agent, best_path, final_path, label, strict=False):

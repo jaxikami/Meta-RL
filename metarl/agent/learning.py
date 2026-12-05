@@ -285,7 +285,7 @@ class LearningMixin:
         if not ready:
             return None
         self._n_updates += 1
-        step_encoder = (self.use_context
+        step_encoder = (self.use_context and not self.oracle_task
                         and self._n_updates % self.encoder_update_every == 0)
         tasks = np.random.choice(ready, size=min(meta_batch, len(ready)),
                                  replace=False)
@@ -335,7 +335,12 @@ class LearningMixin:
         reset = torch.as_tensor(window_resets(lo_np, hi_np, rows[2].shape[1]),
                                 device=device)
         lo, hi = _as_long(lo_np), _as_long(hi_np)
-        if self.use_context:
+        o, a, r, o2, d, ctx_true, fault_code, priv, priv2, _ = batch
+        if self.oracle_task:
+            # The true task in z's place: nothing to infer.
+            z = mu = ctx_true.float()
+            kl = torch.zeros((), device=device)
+        elif self.use_context:
             # The encoder steps on one update in ``encoder_update_every``;
             # between, its posterior is read without a graph (the heads still
             # train on it).
@@ -349,7 +354,6 @@ class LearningMixin:
         else:
             z = mu = torch.zeros(batch[0].shape[0], self._z_dim, device=device)
             kl = torch.zeros((), device=device)
-        o, a, r, o2, d, ctx_true, fault_code, priv, priv2, _ = batch
         o, a, o2, d = o.float(), a.float(), o2.float(), d.float()
         if self.adapt_gate and not self.history_frozen:
             raise ValueError("the gate's base policy reads the actor's history "

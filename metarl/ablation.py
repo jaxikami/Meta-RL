@@ -40,6 +40,13 @@ Components (all on in ``full``, which is ``ARMS["meta"]``):
                 toward saferl, the actor warm-up, the adaptation gate (saferl is
                 its base) and no-regression selection.
 
+The headroom test (``ORACLE_CONFIGS``, outside both designs):
+    oracle      ``full`` with the plant's true task descriptor as z (no
+                inference): what perfect inference is worth to meta's design.
+    oracle_free The true task, no adaptation gate and no anchor after a
+                fault: an upper bound on what knowing the task is worth.
+    Read them against each seed's saferl: ``--baseline saferl``.
+
 What the switches cannot separate:
     The adaptation gate is on exactly when z, the warm start and the
     multi-task distribution all are (``arm_gated``), so it has no switch of
@@ -67,9 +74,10 @@ Protocol:
     PPO study does; saferl keeps the study's protocol either way.
 
     Every variant and the seed's saferl are evaluated on ``evaluate``'s
-    undisturbed pools and fault grid (the first ``--eval-episodes`` tasks of
-    its pools, every scenario of a task branched from one undisturbed
-    prefix), so within a seed every result is paired per task.
+    undisturbed pools, fault grid and tiers T1-T3 (the first
+    ``--eval-episodes`` tasks of its pools, every scenario of a task branched
+    from one undisturbed prefix), so within a seed every result is paired per
+    task. A record missing a scenario is re-evaluated from its checkpoint.
     The figures read the violation burden B and the net production Pi
     (``metarl.training.metrics``; docs/evaluation_metrics.md); the CSV also
     keeps violation events and each depth constraint's worst exceedance (% of
@@ -113,6 +121,7 @@ Usage (from the repository root):
     python -m metarl.ablation --workers 2              # two runs at a time
     python -m metarl.ablation --dry-run                # list the runs only
     python -m metarl.ablation --summarize-only         # re-aggregate, re-plot
+    python -m metarl.ablation --configs full oracle oracle_free --baseline saferl
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -171,6 +180,12 @@ class AblationConfig:
         mask: Structural stage mask (``action_mask``).
         apn: Hard inventory shield (``apn``).
         warmstart: Warm start from saferl (``warm_start``).
+        oracle: The headroom test, outside the factorial: z is the plant's
+            true task descriptor (``oracle_task``) instead of the inferred
+            latent; every component stays on.
+        free: With ``oracle``, the upper bound: no adaptation gate and no
+            anchor after a fault, so the true task can move the policy
+            anywhere a fault acts (the anchor still holds it before one).
     """
     z: bool = True
     multitask: bool = True
@@ -178,6 +193,8 @@ class AblationConfig:
     mask: bool = True
     apn: bool = True
     warmstart: bool = True
+    oracle: bool = False
+    free: bool = False
 
     @property
     def removed(self):
@@ -187,6 +204,8 @@ class AblationConfig:
     @property
     def name(self):
         """Identifier used on the command line and in output paths."""
+        if self.oracle:
+            return "oracle_free" if self.free else "oracle"
         if not self.removed:
             return "full"
         if len(self.removed) == len(COMPONENTS):
@@ -196,6 +215,9 @@ class AblationConfig:
     @property
     def label(self):
         """Human-readable name for tables and plots."""
+        if self.oracle:
+            return ("Oracle task, ungated, no post-fault anchor" if self.free
+                    else "Oracle task (true task as z)")
         if not self.removed:
             return "Full"
         if len(self.removed) == len(COMPONENTS):
@@ -219,6 +241,9 @@ class AblationConfig:
             apn=meta.apn and self.apn,
             apn_soft=meta.apn_soft and self.apn,
             warm_start=meta.warm_start if self.warmstart else None,
+            oracle_task=self.oracle,
+            gated=False if self.free else None,
+            anchor_fault_frac=0.0 if self.free else None,
             blurb=f"ablation of meta: {self.label}")
 
 
@@ -230,6 +255,12 @@ ALL_CONFIGS = {
         key=lambda c: (len(c.removed), [COMPONENTS.index(r) for r in c.removed]))
 }
 LOO_CONFIGS = ["full"] + [f"no_{c}" for c in COMPONENTS]
+# The headroom test: how much knowing the task is worth to meta's design
+# (oracle) and to a policy free to use it (oracle_free). Read against the
+# seed's saferl with ``--baseline saferl``. Not part of either design.
+ORACLE_CONFIGS = ["oracle", "oracle_free"]
+for _name, _free in zip(ORACLE_CONFIGS, (False, True)):
+    ALL_CONFIGS[_name] = AblationConfig(oracle=True, free=_free)
 
 # Registered at import, here and in every held-out worker (which re-runs this
 # module on spawn), so ``get_arm`` and ``ARMS`` resolve every variant.
@@ -240,7 +271,8 @@ for _cfg in ALL_CONFIGS.values():
 def factorial_configs(components):
     """Every config whose removed components all lie in ``components``."""
     keep = set(components)
-    return [n for n, c in ALL_CONFIGS.items() if set(c.removed) <= keep]
+    return [n for n, c in ALL_CONFIGS.items()
+            if not c.oracle and set(c.removed) <= keep]
 
 
 def config_label(name):
@@ -328,6 +360,7 @@ def evaluate_run(spec, n_episodes):
     """
     from metarl.training.tasks import seed_everything, make_arm_env
     from metarl.training.evaluate import (eval_task_pools, ablation_scenarios,
+                                          ablation_scenario_names,
                                           scenario_groups, _scenario_rows,
                                           _aggregate_rows, _z_label)
     seed_everything(SEED)
@@ -343,6 +376,7 @@ def evaluate_run(spec, n_episodes):
         print(f"[shield] {spec.name} runs the KineticNet of {shared}")
     scenarios = ablation_scenarios(*eval_task_pools(n_episodes),
                                    env.max_steps // 2, env.max_steps)
+    assert list(scenarios) == ablation_scenario_names(),         "ablation_scenario_names() is out of step with ablation_scenarios()"
     print(f"[eval] {spec.name}: {len(scenarios)} scenarios ...", flush=True)
     # In EVAL_WORKERS processes, as evaluate() runs (in-process if the pool
     # fails): in-process, 100 tasks took 1.1 h on the desktop (1.7 h for
@@ -364,7 +398,8 @@ def _new_record(name, spec, budget):
             "seed": SEED,
             "arm": spec.name,
             "arm_summary": spec.summary(),
-            "components": ({c: getattr(cfg, c) for c in COMPONENTS}
+            "components": ({c: getattr(cfg, c)
+                            for c in COMPONENTS + ("oracle", "free")}
                            if cfg is not None else None),
             "settings": {"budget": None if name == REFERENCE else budget,
                          "device": str(device)}}
@@ -434,6 +469,7 @@ def _status(tag, name, seed, settings, force):
     A reference with no record but a checkpoint in the seed's policy folder
     was copied there, and is evaluated as it is.
     """
+    from metarl.training.evaluate import ablation_scenario_names
     path = _record_path(_seed_log_dir(tag, seed), name)
     if force:
         return "train"
@@ -452,7 +488,10 @@ def _status(tag, name, seed, settings, force):
               f"{rec['settings'].get('budget')}, not {settings['budget']}; "
               f"kept (--force retrains it)")
     if ("eval" not in rec
-            or rec["settings"].get("eval_episodes") != settings["eval_episodes"]):
+            or rec["settings"].get("eval_episodes") != settings["eval_episodes"]
+            or set(ablation_scenario_names()) - set(rec["eval"])):
+        # Re-evaluated from its checkpoint: a record from before the tiers
+        # joined the ablation's scenarios lacks them.
         return "eval"
     return "done"
 
@@ -598,7 +637,10 @@ def _aggregate(vals):
 
 
 def _paired_vs_full(runs, full_by_seed, scenario):
-    """Per-seed paired deltas of a config against full on one scenario.
+    """Per-seed paired deltas of a config against the baseline on one scenario.
+
+    The baseline is full unless ``summary_rows`` is given another; the
+    fields keep their ``_vs_full`` names either way.
 
     Returns:
         Dict: per PAIRED_AXES axis, the mean (over seeds) delta variant - full
@@ -631,9 +673,10 @@ def _paired_vs_full(runs, full_by_seed, scenario):
             **counts}
 
 
-def summary_rows(results):
-    """One row per (config, scenario): means, stds and deltas against full."""
-    full_by_seed = {r["seed"]: r for r in results.get("full", [])}
+def summary_rows(results, baseline="full"):
+    """One row per (config, scenario): means, stds and deltas against the
+    baseline config (full, or saferl for the headroom test)."""
+    full_by_seed = {r["seed"]: r for r in results.get(baseline, [])}
     rows = []
     for name, runs in results.items():
         for sc in runs[0]["eval"]:
@@ -649,13 +692,13 @@ def summary_rows(results):
             for key, field in TRAIN_METRICS:
                 row[f"{key}_mean"], row[f"{key}_std"] = _aggregate(
                     [r["train"].get(field) for r in runs])
-            if name == "full":
+            if name == baseline:
                 row.update(paired_seeds=0,
                            **{_delta_key(axis): None for axis in PAIRED_AXES})
             else:
                 row.update(_paired_vs_full(runs, full_by_seed, sc))
             rows.append(row)
-    full = {r["scenario"]: r for r in rows if r["config"] == "full"}
+    full = {r["scenario"]: r for r in rows if r["config"] == baseline}
     for row in rows:
         ref = full.get(row["scenario"])
         row["eth_vs_full_pct"] = (
@@ -683,17 +726,67 @@ def _fmt_seeds(row, axis):
     return f"{row[f'seeds_{axis}_worse']}/{row[f'seeds_{axis}_better']}/{n}"
 
 
-def summarize(tag):
-    """Aggregate every evaluated run under the tag; write the table and plots."""
+def scenario_tier(name):
+    """The group a scenario reports in: "ID", "grid" or a tier (T1-T3)."""
+    if name == "in_distribution":
+        return "ID"
+    if name == "out_of_distribution" or name.endswith("_extreme"):
+        return "T1"
+    if name.startswith("combo_"):
+        return "T2"
+    if name.startswith("mismatch_"):
+        return "T3"
+    return "grid"
+
+
+def _print_tier_means(rows, baseline):
+    """Each config's paired Pi and burden deltas, averaged within a group."""
+    groups = ("ID", "grid", "T1", "T2", "T3")
+    print(f"  mean over each group's scenarios of the paired delta vs "
+          f"{config_label(baseline)} (dPi % / dB; seeds better-worse summed "
+          f"over scenarios)")
+    print(f"  {'Config':<44}" + "".join(f"{g:>26}" for g in groups))
+    for name in dict.fromkeys(r["config"] for r in rows):
+        if name == baseline:
+            continue
+        cells = []
+        for g in groups:
+            sel = [r for r in rows if r["config"] == name
+                   and scenario_tier(r["scenario"]) == g
+                   and r.get("d_score_vs_full_pct") is not None]
+            if not sel:
+                cells.append(f"{'-':>26}")
+                continue
+            d_pi = np.mean([r["d_score_vs_full_pct"] for r in sel])
+            d_b = np.mean([r["d_burden_vs_full"] for r in sel
+                           if r.get("d_burden_vs_full") is not None] or [0.0])
+            better = sum(r.get("seeds_score_better", 0) for r in sel)
+            worse = sum(r.get("seeds_score_worse", 0) for r in sel)
+            cells.append(f"{f'{d_pi:+.2f}% {d_b:+.2f} {better}-{worse}':>26}")
+        print(f"  {config_label(name):<44}" + "".join(cells))
+
+
+def summarize(tag, baseline="full"):
+    """Aggregate every evaluated run under the tag; write the table and plots.
+
+    With another ``baseline`` than full (saferl, for the headroom test), the
+    deltas are against it and go to ``summary_vs_<baseline>.csv``, with a
+    per-tier table and no plots.
+    """
     results = load_results(tag)
     if not results:
         print(f"No evaluated runs under "
               f"{os.path.join('results', 'log', tag, 'seed*')}.")
         return
-    rows = summary_rows(results)
+    if baseline not in results:
+        print(f"No evaluated {baseline} runs under tag {tag}: nothing to "
+              f"compare against.")
+        return
+    rows = summary_rows(results, baseline)
     log_dir = os.path.join("results", "log", tag)
     plot_dir = os.path.join("results", "plot", tag)
     os.makedirs(log_dir, exist_ok=True)
+    ref = config_label(baseline)
     fields = (["config", "label", "scenario", "seeds", "eth_vs_full_pct",
                "paired_seeds"]
               + [f for axis in PAIRED_AXES
@@ -703,7 +796,8 @@ def summarize(tag):
                  + tuple(f"{c}_peak_pct" for c in DEPTH_NAMES)
                  + tuple(k for k, _ in TRAIN_METRICS)
                  for stat in ("mean", "std")])
-    csv_path = os.path.join(log_dir, "summary.csv")
+    csv_path = os.path.join(log_dir, "summary.csv" if baseline == "full"
+                            else f"summary_vs_{baseline}.csv")
     with open(csv_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
@@ -711,12 +805,12 @@ def summarize(tag):
 
     W = 146
     print(f"\n{'=' * W}\n  ABLATION SUMMARY: mean +- std over seeds; deltas "
-          f"vs Full are paired per task within a seed (seeds worse/better/"
+          f"vs {ref} are paired per task within a seed (seeds worse/better/"
           f"paired, by the evaluation's SIG rule)\n{'=' * W}")
     for sc in dict.fromkeys(r["scenario"] for r in rows):
         print(f"\n  {sc}")
         print(f"  {'Config':<34}{'Seeds':>5}{'Burden B':>16}{'Viol eps %':>14}"
-              f"{'On-spec eth (kg)':>24}{'vs Full':>9}{'Pi (kg)':>24}"
+              f"{'On-spec eth (kg)':>24}{'vs ref':>9}{'Pi (kg)':>24}"
               f"{'dB':>9}{'w/b/n':>8}{'dPi %':>9}{'w/b/n':>8}{'Iters':>12}")
         for row in (r for r in rows if r["scenario"] == sc):
             d_b, d_s = row["d_burden_vs_full"], row["d_score_vs_full_pct"]
@@ -733,6 +827,10 @@ def summarize(tag):
                   f"{_fmt_seeds(row, 'score'):>8}"
                   f"{_fmt(row['train_iterations_mean'], row['train_iterations_std'], '.0f'):>12}")
     print(f"{'=' * W}\n")
+    _print_tier_means(rows, baseline)
+    if baseline != "full":
+        print(f"wrote {csv_path}")
+        return
 
     plot_curves(_load_curves(results),
                 os.path.join(plot_dir, "ablation_curves.png"), config_label)
@@ -780,6 +878,11 @@ def _parse_args(argv):
                         help="list what would run, then stop")
     parser.add_argument("--summarize-only", action="store_true",
                         help="skip training; aggregate existing runs and re-plot")
+    parser.add_argument("--baseline", default="full",
+                        choices=["full", REFERENCE],
+                        help="the config every delta is paired against; "
+                             f"{REFERENCE} reads the oracle headroom test")
+    parser.add_argument("--_status", help=argparse.SUPPRESS)
     parser.add_argument("--_run", help=argparse.SUPPRESS)
     parser.add_argument("--_eval-only", action="store_true",
                         help=argparse.SUPPRESS)
@@ -796,6 +899,11 @@ def main(argv=None):
     args = _parse_args(argv)
     if args._run:
         _run(args._run, args.eval_episodes, args.budget, args._eval_only)
+        return 0
+    if args._status:
+        # What one (config, seed) still needs, for the cluster's array jobs.
+        settings = {"eval_episodes": args.eval_episodes, "budget": args.budget}
+        print(_status(args.tag, args._status, args.seeds[0], settings, False))
         return 0
     if not args.summarize_only:
         names = args.configs or (LOO_CONFIGS if args.design == "loo"
@@ -834,7 +942,7 @@ def main(argv=None):
                 continue
             jobs.append((n, s, v))
         run_jobs(jobs, settings)
-    summarize(args.tag)
+    summarize(args.tag, args.baseline)
     return 0
 
 

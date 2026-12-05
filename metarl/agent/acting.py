@@ -13,6 +13,7 @@ import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.adapter import N_ALARMS, PlantFermentationEnv
+from metarl.env.config import standardize_context
 from metarl.agent.common import (ROLLOUT_DEVICE, PRE_TANH_CLIP,
                                  EXPLORE_NOISE_LEN, powerlaw_noise)
 
@@ -61,6 +62,15 @@ class ActingMixin:
             return
         std = torch.sqrt(torch.clamp(self.z_sigma_sq, min=1e-8))
         self.z = self.z_mu + std * torch.randn_like(std)
+
+    def _oracle_z(self):
+        """The plant's effective task descriptor, as the replay stores it."""
+        if self.oracle_env is None:
+            raise RuntimeError("an oracle_task agent acts only in the "
+                               "environment bound to it (oracle_env)")
+        ctx = np.clip(standardize_context(
+            self.oracle_env.get_effective_context()), -6.0, 6.0)
+        return torch.as_tensor(ctx, dtype=torch.float32, device=ROLLOUT_DEVICE)
 
     def set_fixed_z(self, z_vec):
         """Install a specific latent for ``z_mode='fixed'``."""
@@ -218,6 +228,8 @@ class ActingMixin:
         self._sync_rollout()
         obs = torch.as_tensor(state, dtype=torch.float32,
                               device=ROLLOUT_DEVICE).unsqueeze(0)
+        if self.oracle_task and self.z_mode not in ("zero", "fixed"):
+            self.z = self._oracle_z()
         z = self.z.unsqueeze(0)
         noise = (self._next_explore_noise()
                  if not deterministic and self.explore_noise_beta > 0.0

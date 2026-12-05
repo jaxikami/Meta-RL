@@ -8,8 +8,12 @@
 #                      Lagrangian, the stage mask, the APN) and the warm start
 #                      removed from meta in turn. With full, no_z and
 #                      no_multitask from the factorial, the full leave-one-out.
+#   ORACLE_CONFIGS     the headroom test (steps 14-15): the true task in z's
+#                      place, in meta's design and ungated without the
+#                      post-fault anchor, read against each seed's saferl.
 FACTORIAL_CONFIGS=(full no_z no_multitask no_z_multitask)
 LAYER_CONFIGS=(no_lagrangian no_mask no_apn no_warmstart)
+ORACLE_CONFIGS=(oracle oracle_free)
 SEEDS=(0 1 2)
 ABL_TAG="${ABL_TAG:-ablation_fair2}"
 
@@ -26,19 +30,23 @@ pick_run() {
     seed="${SEEDS[$((i % n))]}"
 }
 
-# Train and evaluate one (config, seed); skipped when its record already
-# holds an evaluation, so a resubmitted array redoes only what is missing.
+# Train and evaluate one (config, seed). A run whose record holds an
+# evaluation of every scenario is skipped, and a trained run missing some (a
+# record from before the tiers joined the ablation) is only re-evaluated, so
+# a resubmitted array redoes only what is missing.
 ablation_run() {
-    local config="$1" seed="$2"
+    local config="$1" seed="$2" status
     export PLANT_SEED="$seed"
     export PLANT_RUN_TAG="$ABL_TAG/seed$seed"
-    local record="results/log/$PLANT_RUN_TAG/ablation_$config.json"
-    if [ -f "$record" ] && python -c "import json, sys; sys.exit(0 if 'eval' in json.load(open('$record')) else 1)"; then
-        echo "$config seed $seed already complete ($record): skipping"
-        return 0
-    fi
-    echo "ablation: $config, seed $seed -> policy/$PLANT_RUN_TAG/"
-    python -m metarl.ablation --_run "$config"
+    status=$(python -m metarl.ablation --_status "$config" --tag "$ABL_TAG" --seeds "$seed" | tail -1)
+    case "$status" in
+        done) echo "$config seed $seed already complete: skipping"; return 0 ;;
+        eval) echo "ablation: $config, seed $seed: re-evaluating its checkpoint"
+              python -m metarl.ablation --_run "$config" --_eval-only ;;
+        train) echo "ablation: $config, seed $seed -> policy/$PLANT_RUN_TAG/"
+               python -m metarl.ablation --_run "$config" ;;
+        *) echo "ablation: unexpected status '$status' for $config seed $seed"; return 1 ;;
+    esac
 }
 
 # A warm-started variant needs its seed's saferl from step 9.

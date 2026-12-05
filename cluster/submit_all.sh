@@ -3,9 +3,13 @@
 #   1 -> 2 -> 3 -> 4 -> 13;   3 -> 5
 #   1 -> 6;   1 -> 7 -> 8
 #   1 -> 9 (3 seeds) -> 10 (factorial, 12 runs) and 11 (layers, 12 runs) -> 12
+#   9 -> 14 (oracle headroom test, 6 runs); 10 and 14 -> 15
 # From the repository root, after step 0:  bash cluster/submit_all.sh
 # To skip the whole ablation (9-12):       ABLATION=0 bash cluster/submit_all.sh
 # To skip only the layer ablation (11):    LAYERS=0 bash cluster/submit_all.sh
+# To skip only the headroom test (14-15):  ORACLE=0 bash cluster/submit_all.sh
+# The headroom test alone, on an ablation whose steps 9 and 10 already ran:
+#                                          bash cluster/submit_oracle.sh
 set -euo pipefail
 : "${SBATCH_ACCOUNT:?first: export SBATCH_ACCOUNT=def-yourpi}"
 cd "$(dirname "$0")/.."
@@ -34,5 +38,10 @@ if [ "${ABLATION:-1}" != "0" ]; then
     fi
     j12=$(sub --dependency=afterok:"$after" cluster/12_ablation_summary.sbatch)
     echo "submitted: 9=$j9 10=$j10 11=${j11:-skipped} 12=$j12"
+    if [ "${ORACLE:-1}" != "0" ]; then
+        j14=$(sub --dependency=afterok:"$j9" cluster/14_oracle.sbatch)
+        j15=$(sub --dependency=afterok:"$j10:$j14" cluster/15_oracle_summary.sbatch)
+        echo "submitted: 14=$j14 15=$j15"
+    fi
 fi
 echo "watch: squeue -u $USER"

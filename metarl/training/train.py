@@ -277,6 +277,8 @@ def _warm_start(spec, agent, n_collect):
         return None, 0
     label = spec.label
     actor_warmup = max(1, META_ACTOR_WARMUP_ITERS)
+    fault_frac = (META_ANCHOR_FAULT_FRAC if spec.anchor_fault_frac is None
+                  else float(spec.anchor_fault_frac))
     src_final, src_best = arm_paths(spec.warm_start)
     src = next((p for p in (src_best, src_final) if os.path.exists(p)), None)
     if src is None:
@@ -288,7 +290,7 @@ def _warm_start(spec, agent, n_collect):
             f"ARMS['{spec.name}'].")
     try:
         agent.warm_start_from(src, anchor_weight=META_ANCHOR_WEIGHT,
-                              anchor_fault_frac=META_ANCHOR_FAULT_FRAC,
+                              anchor_fault_frac=fault_frac,
                               decay_to_source=True,
                               anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
     except ValueError as exc:
@@ -308,7 +310,7 @@ def _warm_start(spec, agent, n_collect):
               f"{HOLD_MARGIN:g}, gate target {agent.hold_gate_target}")
     print(f"  warm start: {src}; actor held for {actor_warmup} "
           f"iteration(s), anchor weight {META_ANCHOR_WEIGHT:g} "
-          f"(x{META_ANCHOR_FAULT_FRAC:g} after a fault), adapted per fault "
+          f"(x{fault_frac:g} after a fault), adapted per fault "
           f"kind; no-regression selection on")
     print(f"  adapting actor: weight decay toward {spec.warm_start}; "
           f"exploration noise "

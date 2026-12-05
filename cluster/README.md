@@ -53,6 +53,17 @@ These jobs produce every result the manuscript reports:
 | Case study 2: meta-RL trained with vs without the known change (and adaptive vs frozen z), both test cases | 7, 8 | `five_reactor/results/` |
 | Component ablation: z x multi-task factorial (the introduction's TODO) | 9, 10, 12 | `results/log/ablation_fair2/summary.csv`, `results/plot/ablation_fair2/` |
 | Layer ablation: meta without the Lagrangian, the stage mask, the APN or the warm start (contribution 1) | 9, 11, 12 | the same summary, rows `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` |
+| Headroom test: meta with the true task in z's place (`oracle`), and ungated without the post-fault anchor (`oracle_free`), each against its seed's saferl on the grid and tiers T1–T3 | 9, 10, 14, 15 | `results/log/ablation_fair2/summary_vs_saferl.csv`, step 15's log (per-tier table) |
+
+**The headroom test (2026-12-05).** In `fair2` meta tied saferl and its
+actor ignored z, so steps 14–15 ask whether knowing the task is worth anything
+here at all. They reuse the ablation's saferl and full runs: on an ablation
+whose steps 9 and 10 are done, `bash cluster/submit_oracle.sh` submits just
+them. The ablation's evaluation now also runs case study 1's tiers (66
+scenarios, from 46), so step 15 first re-evaluates each seed's saferl and full
+from their checkpoints. The descriptor holds no structural model error, so the
+oracle knows nothing more than meta under T3. If `oracle_free` cannot beat
+saferl on T1 and T2, no design of z can, and the claim has to change.
 
 Both ablation designs run over seeds 0–2 and share each seed's `saferl` and
 `full`. Together they are the full leave-one-out (`full` minus each of z,

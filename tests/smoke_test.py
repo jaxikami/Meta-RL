@@ -1408,7 +1408,9 @@ def check_warm_start_and_gate():
 def check_oracle_task():
     """The headroom test's oracle: the true task as z, from a saferl source."""
     from metarl.agent.checkpoint import _net_mismatch
+    from metarl.env.config import CTX_LEAK
     from metarl.training.arms import arm_gated
+    from metarl.training.rollouts import scenario_rollouts
     from metarl.training.evaluate import (ablation_scenarios,
                                           ablation_scenario_names)
     from metarl import ablation
@@ -1466,6 +1468,20 @@ def check_oracle_task():
                             schedule=[("leak", 20, 0.01, 0)])
         del agent.select_action
         assert seen and all(seen), "oracle z is not the effective descriptor"
+        # A faulted branch steps a copy of the plant: the oracle must read
+        # that copy, not the undisturbed trunk it was branched from.
+        leak = []
+
+        def spy_branch(state, deterministic=False):
+            out = act_fn(state, deterministic=deterministic)
+            leak.append(float(agent.z[CTX_LEAK].cpu()))
+            return out
+
+        agent.select_action = spy_branch
+        scenario_rollouts(env, agent, sample_task(rng),
+                          [None, [("leak", 20, 0.01, 0)]])
+        del agent.select_action
+        assert max(leak) > 3.0, "the oracle missed the branch's fault"
         z_fixed = np.full(TASK_CONTEXT_DIM, 0.5, dtype=np.float32)
         agent.z_mode = "fixed"
         agent.set_fixed_z(z_fixed)

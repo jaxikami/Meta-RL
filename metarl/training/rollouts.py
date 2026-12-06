@@ -35,6 +35,8 @@ def collect_rollout(env, agent, replay, task_id, task, add_to_replay=True,
     state = env.reset()
     agent.z_mode = "sample"
     agent.clear_z()
+    if getattr(agent, "oracle_task", False):
+        agent.oracle_env = env
 
     total_r, total_v, steps = 0.0, 0, 0
     step_rewards, acted_on, led_to, acted = [], [], [], []
@@ -177,6 +179,9 @@ def _advance(env, agent, ep, stop_at=None, recorder=None):
             (``trajectories`` reads the plant state there); it must not
             change the episode.
     """
+    if getattr(agent, "oracle_task", False):
+        # The oracle reads the plant it acts in: a branch steps a copy.
+        agent.oracle_env = env
     while not ep["done"]:
         if (stop_at is not None
                 and env.time_step_count + env.control_action_interval > stop_at):

@@ -1526,6 +1526,61 @@ def check_oracle_task():
           "own checkpoints; ablation variants and tiered scenarios)")
 
 
+def check_specialist():
+    """The per-task headroom test: a free saferl trained on one scenario."""
+    from metarl import ablation
+    from metarl.training.evaluate import scenario_setup, ablation_scenarios
+    from metarl.training.heldout import scenario_heldout_score
+    from metarl.training import train as train_module
+    t0 = time.time()
+    env = make_env()
+    onset, horizon = env.max_steps // 2, env.max_steps
+    assert not set(ablation.SPECIALIST_CONFIGS) & set(
+        ablation.factorial_configs(ablation.COMPONENTS))
+    tasks = make_task_pool(2, seed=5)
+    full = ablation_scenarios(tasks, tasks, onset, horizon)
+    for name, sc in zip(ablation.SPECIALIST_CONFIGS,
+                        ablation.SPECIALIST_SCENARIOS):
+        spec = ablation.get_arm(ablation.ALL_CONFIGS[name].arm)
+        assert (spec.scenario == sc and not spec.use_context
+                and spec.warm_start == "saferl" and spec.anchor_weight == 0.0
+                and spec.anchor_fault_frac == 0.0 and spec.multitask)
+        assert ablation._scenarios_of(name) == [sc]
+        # Training runs exactly what the evaluation runs.
+        sched, mismatch = scenario_setup(sc, onset, horizon)
+        assert sched == (full[sc]["dist"] or [])
+        assert [t.get("mismatch") for t in full[sc]["tasks"]] == (
+            [mismatch] * len(tasks) if mismatch else [None] * len(tasks))
+    with _raises(ValueError, "an undisturbed pool as a specialist scenario"):
+        scenario_setup("in_distribution", onset, horizon)
+    # The held-out check is the evaluation's episode on each task.
+    agent = _build_agent(env, "saferl", quiet=True)
+    for sc in ("leak_step", "mismatch_feed_curve"):
+        sched, mismatch = scenario_setup(sc, onset, horizon)
+        ho_tasks = train_module._with_mismatch(tasks, mismatch)
+        ho = scenario_heldout_score(env, agent, ho_tasks, sched)
+        rows = [scenario_rollouts(env, agent, t, [sched or None], index=i)[0]
+                for i, t in enumerate(full[sc]["tasks"])]
+        assert ho["undisturbed_viol_per_task"] == [
+            float(r["violations"]) for r in rows], sc
+        assert np.allclose(ho["undisturbed_eth_per_task"],
+                           [r["on_spec_ethanol"] for r in rows]), sc
+        assert ho["panel"] == {} and ho["gate_violations"] == ho["violations"]
+    # Every training episode carries the scenario, a rotating reactor drawn.
+    sched, _ = scenario_setup("leak_step", onset, horizon)
+    col = train_module._Collector(env, agent, None,
+                                  ablation.get_arm("abl_spec_leak_step"),
+                                  lambda tid: tasks[0], None,
+                                  np.random.default_rng(0), None,
+                                  scenario=sched)
+    drawn = [col._draw(0)[2] for _ in range(12)]
+    assert all(len(d) == len(sched) and d[0]["kind"] == sched[0]["kind"]
+               and d[0]["onset"] == onset for d in drawn)
+    assert {d[0]["reactor"] for d in drawn} == set(range(N_REACTORS))
+    print(f"  specialist OK ({time.time() - t0:.0f}s; trains and is checked "
+          f"on its evaluation scenario, free of the anchor)")
+
+
 def check_shield():
     """Safe PPO's APN: exact heads, projection, L3 and the actor's terms."""
     from metarl.apn.apn import HEADS, MultiHeadAPN, stage_mask
@@ -1822,6 +1877,7 @@ def main():
     check_recurrent_encoder()
     check_warm_start_and_gate()
     check_oracle_task()
+    check_specialist()
     check_shield()
     check_selection_logic()
     check_cerl_stages()

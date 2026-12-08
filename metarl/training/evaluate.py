@@ -386,6 +386,28 @@ def ablation_scenarios(id_tasks, ood_tasks, onset, horizon):
     return scenarios
 
 
+def scenario_setup(name, onset, horizon):
+    """One ablation scenario as a training task: (fault schedule, mismatch).
+
+    The schedule is the scenario's exactly ("rotate" reactors kept), [] for a
+    tier-3 case, whose plant-model mismatch (an EVAL_MISMATCH spec) goes into
+    every task instead. The two undisturbed pools are not single scenarios.
+
+    Raises:
+        ValueError: On a pool or an unknown name.
+    """
+    if name.startswith("mismatch_") and name[9:] in EVAL_MISMATCH:
+        return [], dict(EVAL_MISMATCH[name[9:]])
+    grid = eval_fault_scenarios(onset, horizon)
+    if name in grid:
+        return grid[name], None
+    tiers = eval_tier_scenarios(onset, horizon)
+    if name in tiers:
+        return tiers[name][1], None
+    raise ValueError(f"{name!r} is not a single fault or mismatch scenario "
+                     f"of the ablation")
+
+
 def ablation_scenario_names():
     """The names ``ablation_scenarios`` returns, without building them."""
     return (["in_distribution"]

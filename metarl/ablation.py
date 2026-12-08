@@ -47,6 +47,15 @@ The headroom test (``ORACLE_CONFIGS``, outside both designs):
                 fault: an upper bound on what knowing the task is worth.
     Read them against each seed's saferl: ``--baseline saferl``.
 
+The per-task headroom test (``SPECIALIST_CONFIGS``): ``spec_<scenario>`` is
+    saferl's network (no z), warm-started from the seed's saferl with no
+    anchor, trained on that one evaluation scenario only (every episode runs
+    its fault schedule or its mismatch, on fresh prior tasks) and selected on
+    held-out tasks under it, without no-regression. It knows its task
+    perfectly, from t = 0, so it bounds what any task information could be
+    worth there: if it does not beat saferl, no design of z can. Evaluated
+    on its own scenario only; read with ``--baseline saferl``.
+
 What the switches cannot separate:
     The adaptation gate is on exactly when z, the warm start and the
     multi-task distribution all are (``arm_gated``), so it has no switch of
@@ -122,6 +131,7 @@ Usage (from the repository root):
     python -m metarl.ablation --dry-run                # list the runs only
     python -m metarl.ablation --summarize-only         # re-aggregate, re-plot
     python -m metarl.ablation --configs full oracle oracle_free --baseline saferl
+    python -m metarl.ablation --configs spec_leak_step --baseline saferl
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -145,9 +155,9 @@ import numpy as np
 from metarl.training.config import (SEED, LOG_DIR, EVAL_EPISODES,
                                     CONSTRAINT_NAMES, DEPTH_CONSTRAINTS,
                                     META_ACTOR_WARMUP_ITERS)
-from metarl.training.arms import (ARMS, ArmSpec, get_arm, arm_paths,
-                                  _build_agent, _load_preferring_best,
-                                  install_shared_shield)
+from metarl.training.arms import (ARMS, ARM_MODULES, ArmSpec, get_arm,
+                                  arm_paths, _build_agent,
+                                  _load_preferring_best, install_shared_shield)
 from metarl.training.logs import _json_default
 from metarl.training.metrics import _paired_delta, _verdict_sign
 from metarl.ablation_plots import CURVE_KEYS, plot_curves, plot_final
@@ -186,6 +196,8 @@ class AblationConfig:
         free: With ``oracle``, the upper bound: no adaptation gate and no
             anchor after a fault, so the true task can move the policy
             anywhere a fault acts (the anchor still holds it before one).
+        scenario: The per-task headroom test: a context-free specialist
+            trained on this one evaluation scenario (``SPECIALIST_CONFIGS``).
     """
     z: bool = True
     multitask: bool = True
@@ -195,6 +207,7 @@ class AblationConfig:
     warmstart: bool = True
     oracle: bool = False
     free: bool = False
+    scenario: "str | None" = None
 
     @property
     def removed(self):
@@ -204,6 +217,8 @@ class AblationConfig:
     @property
     def name(self):
         """Identifier used on the command line and in output paths."""
+        if self.scenario:
+            return f"spec_{self.scenario}"
         if self.oracle:
             return "oracle_free" if self.free else "oracle"
         if not self.removed:
@@ -215,6 +230,8 @@ class AblationConfig:
     @property
     def label(self):
         """Human-readable name for tables and plots."""
+        if self.scenario:
+            return f"Specialist on {self.scenario}"
         if self.oracle:
             return ("Oracle task, ungated, no post-fault anchor" if self.free
                     else "Oracle task (true task as z)")
@@ -232,6 +249,17 @@ class AblationConfig:
     def spec(self):
         """The variant's ``ArmSpec``: ``ARMS["meta"]`` less the removed parts."""
         meta = ARMS["meta"]
+        if self.scenario:
+            # Meta's layers without z, on one scenario: the anchor and the
+            # gate would only hold it to saferl, which is the comparison.
+            return ArmSpec(
+                self.arm, self.arm.upper(), multitask=True,
+                use_context=False, lagrangian=meta.lagrangian,
+                action_mask=meta.action_mask, apn=meta.apn,
+                apn_soft=meta.apn_soft, warm_start=meta.warm_start,
+                anchor_weight=0.0, anchor_fault_frac=0.0,
+                scenario=self.scenario,
+                blurb=f"per-task headroom: {self.label}")
         return ArmSpec(
             self.arm, self.arm.upper(),
             multitask=meta.multitask and self.multitask,
@@ -261,18 +289,33 @@ LOO_CONFIGS = ["full"] + [f"no_{c}" for c in COMPONENTS]
 ORACLE_CONFIGS = ["oracle", "oracle_free"]
 for _name, _free in zip(ORACLE_CONFIGS, (False, True)):
     ALL_CONFIGS[_name] = AblationConfig(oracle=True, free=_free)
+# The per-task headroom test, one specialist per scenario. One per tier, and
+# where z should matter most: a visible fault (leak), a consequence-only one
+# (storage), and the cases meta lost to saferl in fair2 (feed_curve,
+# drain_head).
+SPECIALIST_SCENARIOS = ("leak_step", "storage_capacity_step",
+                        "feed_gain_extreme", "combo_staggered_bio",
+                        "mismatch_feed_curve", "mismatch_drain_head")
+SPECIALIST_CONFIGS = [f"spec_{sc}" for sc in SPECIALIST_SCENARIOS]
+for _sc in SPECIALIST_SCENARIOS:
+    _cfg = AblationConfig(scenario=_sc)
+    ALL_CONFIGS[_cfg.name] = _cfg
 
 # Registered at import, here and in every held-out worker (which re-runs this
 # module on spawn), so ``get_arm`` and ``ARMS`` resolve every variant.
 for _cfg in ALL_CONFIGS.values():
     ARMS.setdefault(_cfg.arm, _cfg.spec())
+# Rollout workers import it too, whatever started this process (``-m`` re-runs
+# it in a spawned worker, ``-c`` or an import does not).
+if "metarl.ablation" not in ARM_MODULES:
+    ARM_MODULES.append("metarl.ablation")
 
 
 def factorial_configs(components):
     """Every config whose removed components all lie in ``components``."""
     keep = set(components)
     return [n for n, c in ALL_CONFIGS.items()
-            if not c.oracle and set(c.removed) <= keep]
+            if not (c.oracle or c.scenario) and set(c.removed) <= keep]
 
 
 def config_label(name):
@@ -280,6 +323,15 @@ def config_label(name):
     if name == REFERENCE:
         return "saferl (reference)"
     return ALL_CONFIGS[name].label
+
+
+def _scenarios_of(name):
+    """The scenarios a config is evaluated on: a specialist's own only."""
+    from metarl.training.evaluate import ablation_scenario_names
+    cfg = ALL_CONFIGS.get(name)
+    if cfg is not None and cfg.scenario:
+        return [cfg.scenario]
+    return ablation_scenario_names()
 
 
 def _spec_of(name):
@@ -377,6 +429,8 @@ def evaluate_run(spec, n_episodes):
     scenarios = ablation_scenarios(*eval_task_pools(n_episodes),
                                    env.max_steps // 2, env.max_steps)
     assert list(scenarios) == ablation_scenario_names(),         "ablation_scenario_names() is out of step with ablation_scenarios()"
+    if spec.scenario:
+        scenarios = {spec.scenario: scenarios[spec.scenario]}
     print(f"[eval] {spec.name}: {len(scenarios)} scenarios ...", flush=True)
     # In EVAL_WORKERS processes, as evaluate() runs (in-process if the pool
     # fails): in-process, 100 tasks took 1.1 h on the desktop (1.7 h for
@@ -399,7 +453,8 @@ def _new_record(name, spec, budget):
             "arm": spec.name,
             "arm_summary": spec.summary(),
             "components": ({c: getattr(cfg, c)
-                            for c in COMPONENTS + ("oracle", "free")}
+                            for c in COMPONENTS + ("oracle", "free",
+                                                   "scenario")}
                            if cfg is not None else None),
             "settings": {"budget": None if name == REFERENCE else budget,
                          "device": str(device)}}
@@ -469,7 +524,6 @@ def _status(tag, name, seed, settings, force):
     A reference with no record but a checkpoint in the seed's policy folder
     was copied there, and is evaluated as it is.
     """
-    from metarl.training.evaluate import ablation_scenario_names
     path = _record_path(_seed_log_dir(tag, seed), name)
     if force:
         return "train"
@@ -489,7 +543,7 @@ def _status(tag, name, seed, settings, force):
               f"kept (--force retrains it)")
     if ("eval" not in rec
             or rec["settings"].get("eval_episodes") != settings["eval_episodes"]
-            or set(ablation_scenario_names()) - set(rec["eval"])):
+            or set(_scenarios_of(name)) - set(rec["eval"])):
         # Re-evaluated from its checkpoint: a record from before the tiers
         # joined the ablation's scenarios lacks them.
         return "eval"
@@ -774,6 +828,10 @@ def summarize(tag, baseline="full"):
     per-tier table and no plots.
     """
     results = load_results(tag)
+    if baseline == "full":
+        # A specialist has one scenario and no full counterpart to plot.
+        results = {n: r for n, r in results.items()
+                   if not (n in ALL_CONFIGS and ALL_CONFIGS[n].scenario)}
     if not results:
         print(f"No evaluated runs under "
               f"{os.path.join('results', 'log', tag, 'seed*')}.")

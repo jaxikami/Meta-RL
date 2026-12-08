@@ -11,9 +11,15 @@
 #   ORACLE_CONFIGS     the headroom test (steps 14-15): the true task in z's
 #                      place, in meta's design and ungated without the
 #                      post-fault anchor, read against each seed's saferl.
+#   SPECIALIST_CONFIGS the per-task headroom test (steps 16-17): saferl with
+#                      no anchor, trained on one evaluation scenario and
+#                      evaluated there (metarl.ablation.SPECIALIST_SCENARIOS).
 FACTORIAL_CONFIGS=(full no_z no_multitask no_z_multitask)
 LAYER_CONFIGS=(no_lagrangian no_mask no_apn no_warmstart)
 ORACLE_CONFIGS=(oracle oracle_free)
+SPECIALIST_CONFIGS=(spec_leak_step spec_storage_capacity_step
+                    spec_feed_gain_extreme spec_combo_staggered_bio
+                    spec_mismatch_feed_curve spec_mismatch_drain_head)
 SEEDS=(0 1 2)
 ABL_TAG="${ABL_TAG:-ablation_fair2}"
 

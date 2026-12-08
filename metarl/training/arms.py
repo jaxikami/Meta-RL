@@ -37,7 +37,8 @@ class ArmSpec:
 
     def __init__(self, name, label, multitask, use_context, lagrangian,
                  action_mask, apn, blurb, apn_soft=False, warm_start=None,
-                 oracle_task=False, gated=None, anchor_fault_frac=None):
+                 oracle_task=False, gated=None, anchor_fault_frac=None,
+                 anchor_weight=None, scenario=None):
         """Record one arm's configuration.
 
         Args:
@@ -63,6 +64,11 @@ class ArmSpec:
                 rule.
             anchor_fault_frac: Share of the anchor kept after a fault; None:
                 META_ANCHOR_FAULT_FRAC.
+            anchor_weight: Pre-fault anchor weight; None: META_ANCHOR_WEIGHT.
+            scenario: An evaluation scenario (``scenario_setup``) every
+                training episode and held-out check runs: a specialist on one
+                task, the per-task headroom test. Selection then scores that
+                scenario alone, without no-regression.
         """
         self.name = name
         self.label = label
@@ -76,6 +82,8 @@ class ArmSpec:
         self.oracle_task = bool(oracle_task)
         self.gated = gated
         self.anchor_fault_frac = anchor_fault_frac
+        self.anchor_weight = anchor_weight
+        self.scenario = scenario
         self.blurb = blurb
 
     def summary(self):
@@ -93,6 +101,10 @@ class ArmSpec:
             s += f" gate={on(self.gated)}"
         if self.anchor_fault_frac is not None:
             s += f" anchor_after_fault={self.anchor_fault_frac:g}"
+        if self.anchor_weight is not None:
+            s += f" anchor={self.anchor_weight:g}"
+        if self.scenario:
+            s += f" scenario={self.scenario}"
         return s
 
 

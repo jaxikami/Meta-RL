@@ -60,12 +60,12 @@ from metarl.training.arms import (arm_paths, get_arm, _build_agent,
 from metarl.training.early_stopping import EarlyStopper, time_budget_stop
 from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool,
                                    corner_risk, make_corner_tasks,
-                                   MagnitudeStratifier,
+                                   MagnitudeStratifier, as_fault_schedule,
                                    maybe_schedule_disturbance)
 from metarl.training.rollouts import collect_rollout, ingest_episode_record
 from metarl.training.heldout import (blended_heldout_score, _anchor_drift,
                                      _adapt_anchor, _anchor_kind_log,
-                                     _regressions)
+                                     _regressions, scenario_heldout_score)
 from metarl.training.workers import RolloutPool
 from metarl.training.logs import _write_log
 from metarl.training.plots import plot_training_curves
@@ -106,9 +106,13 @@ class _Collector:
     fails is dropped and the episodes run in-process.
     """
 
-    def __init__(self, env, agent, replay, spec, draw_task, strat, rng, pool):
+    def __init__(self, env, agent, replay, spec, draw_task, strat, rng, pool,
+                 scenario=None):
         self.env, self.agent, self.replay = env, agent, replay
         self.multitask = spec.multitask
+        # A specialist's fault schedule ("rotate" reactors kept): every
+        # episode runs it, a rotating reactor drawn per episode.
+        self.scenario = scenario
         self.patterns = META_FAULT_PATTERNS if spec.multitask else None
         self.draw_task, self.strat, self.rng = draw_task, strat, rng
         self.job_rng = np.random.default_rng(SEED + 3)
@@ -117,6 +121,10 @@ class _Collector:
     def _draw(self, tid):
         """One episode's (task id, task, fault schedule, seed)."""
         task = self.draw_task(tid)
+        if self.scenario is not None:
+            sched = as_fault_schedule(self.scenario,
+                                      int(self.rng.integers(N_REACTORS)))
+            return (tid, task, sched, int(self.job_rng.integers(2 ** 31)))
         d = (maybe_schedule_disturbance(self.env, rng=self.rng, task_id=tid,
                                         strat=self.strat,
                                         patterns=self.patterns)
@@ -204,6 +212,8 @@ class _Selection:
     tail_rejects: int = 0
     regress_rejects: int = 0
     regress_causes: dict = field(default_factory=dict)
+    max_viol: float = SELECT_MAX_VIOL
+    max_tail: float = SELECT_MAX_TAIL_VIOL
 
     def consider(self, ho, regress, it):
         """Judge one held-out check; True when it is the new best.
@@ -215,8 +225,8 @@ class _Selection:
         fewest gated violations.
         """
         gate_v, gate_w = ho["gate_violations"], ho["gate_viol_tail"]
-        mean_ok = gate_v <= SELECT_MAX_VIOL
-        tail_ok = gate_w <= SELECT_MAX_TAIL_VIOL
+        mean_ok = gate_v <= self.max_viol
+        tail_ok = gate_w <= self.max_tail
         feasible = mean_ok and tail_ok and not regress
         if mean_ok and not tail_ok:
             self.tail_rejects += 1
@@ -279,6 +289,8 @@ def _warm_start(spec, agent, n_collect):
     actor_warmup = max(1, META_ACTOR_WARMUP_ITERS)
     fault_frac = (META_ANCHOR_FAULT_FRAC if spec.anchor_fault_frac is None
                   else float(spec.anchor_fault_frac))
+    anchor = (META_ANCHOR_WEIGHT if spec.anchor_weight is None
+              else float(spec.anchor_weight))
     src_final, src_best = arm_paths(spec.warm_start)
     src = next((p for p in (src_best, src_final) if os.path.exists(p)), None)
     if src is None:
@@ -289,7 +301,7 @@ def _warm_start(spec, agent, n_collect):
             f"{spec.name}), or set warm_start=None in "
             f"ARMS['{spec.name}'].")
     try:
-        agent.warm_start_from(src, anchor_weight=META_ANCHOR_WEIGHT,
+        agent.warm_start_from(src, anchor_weight=anchor,
                               anchor_fault_frac=fault_frac,
                               decay_to_source=True,
                               anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
@@ -309,9 +321,10 @@ def _warm_start(spec, agent, n_collect):
         print(f"  hold rule: penalty {HOLD_PENALTY_WEIGHT:g}, margin "
               f"{HOLD_MARGIN:g}, gate target {agent.hold_gate_target}")
     print(f"  warm start: {src}; actor held for {actor_warmup} "
-          f"iteration(s), anchor weight {META_ANCHOR_WEIGHT:g} "
+          f"iteration(s), anchor weight {anchor:g} "
           f"(x{fault_frac:g} after a fault), adapted per fault "
-          f"kind; no-regression selection on")
+          f"kind; no-regression selection "
+          + ("off (a specialist)" if spec.scenario else "on"))
     print(f"  adapting actor: weight decay toward {spec.warm_start}; "
           f"exploration noise "
           + ("white" if agent.explore_noise_beta == 0.0 else
@@ -359,8 +372,7 @@ def _noregress_reference(spec, env, src, heldout):
     ref_agent.load(src)
     print(f"  scoring the no-regression reference ({src_spec.name}, "
           f"apn={'on' if src_spec.apn else 'off'}) ...")
-    ref = blended_heldout_score(env, ref_agent, heldout, z_mode=HELDOUT_Z_MODE,
-                                disturbed=spec.multitask)
+    ref = _heldout_score(spec, env, ref_agent, heldout)
     print(f"  reference: undisturbed {ref['undisturbed_violations']:.2f}"
           f" viol / {ref['undisturbed_on_spec_ethanol']:.3e} on-spec "
           f"eth; panel {ref['disturbed_violations']:.2f} viol / "
@@ -424,14 +436,14 @@ def _open_workers(spec):
     return workers
 
 
-def _early_stopper():
+def _early_stopper(max_viol=SELECT_MAX_VIOL, max_tail=SELECT_MAX_TAIL_VIOL):
     """The early stopper, or None when ``EARLY_STOP_ENABLED`` is off."""
     if not EARLY_STOP_ENABLED:
         return None
     return EarlyStopper(
         min_checks=EARLY_STOP_MIN_ITERS, patience=EARLY_STOP_PATIENCE,
         min_rel_delta=EARLY_STOP_MIN_REL_DELTA, rel_floor=EARLY_STOP_REL_FLOOR,
-        max_viol=SELECT_MAX_VIOL, max_worst_viol=SELECT_MAX_TAIL_VIOL,
+        max_viol=max_viol, max_worst_viol=max_tail,
         diverge_factor=EARLY_STOP_DIVERGE_FACTOR,
         diverge_viol_floor=EARLY_STOP_DIVERGE_VIOL_FLOOR,
         diverge_rel_drop=EARLY_STOP_DIVERGE_REL_DROP,
@@ -493,6 +505,29 @@ def train_with_sources(arm):
     return _train(arm)
 
 
+def _heldout_score(spec, env, agent, heldout, pool=None, gate_skip=()):
+    """One held-out check: the blend, or a specialist's own scenario."""
+    if spec.scenario:
+        return scenario_heldout_score(env, agent, heldout,
+                                      _scenario(spec, env)[0],
+                                      z_mode=HELDOUT_Z_MODE, pool=pool)
+    return blended_heldout_score(env, agent, heldout, z_mode=HELDOUT_Z_MODE,
+                                 disturbed=spec.multitask, pool=pool,
+                                 gate_skip=gate_skip)
+
+
+def _scenario(spec, env):
+    """A specialist's (fault schedule, mismatch), as the evaluation runs it."""
+    from metarl.training.evaluate import scenario_setup
+    return scenario_setup(spec.scenario, env.max_steps // 2, env.max_steps)
+
+
+def _with_mismatch(tasks, mismatch):
+    """``tasks`` running the plant-model mismatch, if there is one."""
+    return tasks if not mismatch else [{**t, "mismatch": dict(mismatch)}
+                                       for t in tasks]
+
+
 def _train(arm):
     """Train one arm; every switch comes from its ``ArmSpec``.
 
@@ -514,17 +549,22 @@ def _train(arm):
             else [nominal_task()])
     task_rng = np.random.default_rng(SEED + 2)
 
+    sched, mismatch = _scenario(spec, env) if spec.scenario else (None, None)
+
     def draw_task(tid):
         """The task for one training episode stored in bucket ``tid``.
 
         Multitask arms draw a fresh prior task; the buckets only shard the
         replay.
         """
-        return sample_task(task_rng) if spec.multitask else pool[tid]
+        task = sample_task(task_rng) if spec.multitask else pool[tid]
+        return _with_mismatch([task], mismatch)[0]
 
     strat = MagnitudeStratifier()
     corner = make_corner_tasks()
-    heldout = make_task_pool(HELDOUT_EVAL_TASKS, seed=HELDOUT_TASK_SEED) + corner
+    heldout = _with_mismatch(
+        make_task_pool(HELDOUT_EVAL_TASKS, seed=HELDOUT_TASK_SEED) + corner,
+        mismatch)
     if corner:
         print(f"  held-out pool: {HELDOUT_EVAL_TASKS} random + {len(corner)} "
               f"corner (risk " + ", ".join(f"{corner_risk(t):.2f}" for t in corner)
@@ -533,21 +573,36 @@ def _train(arm):
     _print_header(spec, env, agent, len(pool), n_collect)
     src, actor_warmup = _warm_start(spec, agent, n_collect)
     _training_shield(spec, agent)
-    no_regress = bool(spec.warm_start)
-    ref_score = (_noregress_reference(spec, env, src, heldout) if no_regress
-                 else None)
+    # A specialist is selected on its scenario's score alone: whatever it
+    # gives up elsewhere is the point of the test. Its source's score there
+    # still sets how many violations a selectable check may have.
+    no_regress = bool(spec.warm_start) and not spec.scenario
+    ref_score = (_noregress_reference(spec, env, src, heldout)
+                 if spec.warm_start else None)
     gate_skip = _gate_skip(spec, ref_score)
     log = _new_log(spec, gate_skip, src, ref_score)
 
     workers = _open_workers(spec)
     collector = _Collector(env, agent, replay, spec, draw_task, strat, rng,
-                           workers if COLLECT_IN_WORKERS else None)
+                           workers if COLLECT_IN_WORKERS else None,
+                           scenario=sched)
     collector.finish(collector.start(
         [tid for tid in range(len(pool))
          for _ in range(WARMUP_EPISODES_PER_TASK)]))
-    stopper = _early_stopper()
+    limits = {}
+    if spec.scenario and ref_score is not None:
+        # A scenario the source itself fails the absolute gate on (feed_curve:
+        # every episode violates) would leave nothing selectable.
+        limits = {"max_viol": max(SELECT_MAX_VIOL,
+                                  ref_score["gate_violations"]),
+                  "max_tail": max(SELECT_MAX_TAIL_VIOL,
+                                  ref_score["gate_viol_tail"])}
+        print(f"  specialist on {spec.scenario}: selectable at <= "
+              f"{limits['max_viol']:.2f} mean / {limits['max_tail']:.2f} "
+              f"tail violations")
+    stopper = _early_stopper(**limits)
 
-    best = _Selection()
+    best = _Selection(**limits)
     # The scores of the last selectable checks: selection and early stopping
     # read their mean (SELECT_SMOOTH_CHECKS).
     recent = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
@@ -598,10 +653,8 @@ def _train(arm):
         every = HELDOUT_WARMUP_EVAL_EVERY if held else HELDOUT_EVAL_EVERY
         if it == 1 or it == actor_warmup or it % every == 0:
             try:
-                ho = blended_heldout_score(env, agent, heldout,
-                                           z_mode=HELDOUT_Z_MODE,
-                                           disturbed=spec.multitask,
-                                           pool=workers, gate_skip=gate_skip)
+                ho = _heldout_score(spec, env, agent, heldout,
+                                    pool=workers, gate_skip=gate_skip)
             except Exception as exc:
                 if workers is None:
                     raise
@@ -610,10 +663,8 @@ def _train(arm):
                 workers.close()
                 workers = None
                 collector.pool = None
-                ho = blended_heldout_score(env, agent, heldout,
-                                           z_mode=HELDOUT_Z_MODE,
-                                           disturbed=spec.multitask,
-                                           gate_skip=gate_skip)
+                ho = _heldout_score(spec, env, agent, heldout,
+                                    gate_skip=gate_skip)
             fresh = True
             _log_heldout(log, ho, it)
             regress = []
@@ -688,8 +739,11 @@ def _train(arm):
 
 def _print_summary(spec, agent, best, ref_score, gate_skip, log, ho):
     """What selection picked, what each gate rejected, and warnings."""
-    label, no_regress = spec.label, bool(spec.warm_start)
-    if spec.multitask:
+    label = spec.label
+    no_regress = bool(spec.warm_start) and not spec.scenario
+    if spec.scenario:
+        gate_src = spec.scenario
+    elif spec.multitask:
         gated = [k + (f" (vs {spec.warm_start})"
                       if any(n.startswith(k + "@") for n in gate_skip) else "")
                  for k in GATE_FAULT_KINDS]
@@ -723,7 +777,7 @@ def _print_summary(spec, agent, best, ref_score, gate_skip, log, ho):
                   f"read exactly 0.")
     if not best.feasible:
         print(f"[{label}] WARNING: no checkpoint was ever feasible (mean <= "
-              f"{SELECT_MAX_VIOL} and tail <= {SELECT_MAX_TAIL_VIOL}"
+              f"{best.max_viol:g} and tail <= {best.max_tail:g}"
               + (f", and no regression vs {spec.warm_start}" if no_regress else "")
               + "); selection fell back to minimum-mean-violations. Treat this "
                 "arm's checkpoint as selected on safety alone. If the plant's "

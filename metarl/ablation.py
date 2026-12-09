@@ -56,6 +56,14 @@ The per-task headroom test (``SPECIALIST_CONFIGS``): ``spec_<scenario>`` is
     worth there: if it does not beat saferl, no design of z can. Evaluated
     on its own scenario only; read with ``--baseline saferl``.
 
+    ``--cross-eval`` then splits its gain: every specialist is re-evaluated
+    from its checkpoint on ``CROSS_SCENARIOS`` (the undisturbed pool and every
+    specialist's scenario) into its record's ``cross_eval``, and a matrix of
+    paired gains over saferl is printed. A specialist that gains as much
+    everywhere is a better policy, not a better-informed one: only its lead
+    over the other specialists on its own scenario is what knowing the task
+    is worth, the most z could add.
+
 What the switches cannot separate:
     The adaptation gate is on exactly when z, the warm start and the
     multi-task distribution all are (``arm_gated``), so it has no switch of
@@ -297,6 +305,8 @@ SPECIALIST_SCENARIOS = ("leak_step", "storage_capacity_step",
                         "feed_gain_extreme", "combo_staggered_bio",
                         "mismatch_feed_curve", "mismatch_drain_head")
 SPECIALIST_CONFIGS = [f"spec_{sc}" for sc in SPECIALIST_SCENARIOS]
+# The cross-evaluation's columns: undisturbed, then every specialist's own.
+CROSS_SCENARIOS = ("in_distribution",) + SPECIALIST_SCENARIOS
 for _sc in SPECIALIST_SCENARIOS:
     _cfg = AblationConfig(scenario=_sc)
     ALL_CONFIGS[_cfg.name] = _cfg
@@ -400,12 +410,13 @@ def _compact(res):
     return out
 
 
-def evaluate_run(spec, n_episodes):
+def evaluate_run(spec, n_episodes, names=None):
     """Evaluate one trained arm on every scenario ``evaluate`` runs.
 
     Args:
         spec: The arm's ``ArmSpec``; its checkpoint is read from POLICY_DIR.
         n_episodes: Tasks per scenario (the first of evaluate's pools).
+        names: Only these scenarios; default every one (a specialist's own).
 
     Returns:
         Dict scenario name -> compact results.
@@ -429,8 +440,10 @@ def evaluate_run(spec, n_episodes):
     scenarios = ablation_scenarios(*eval_task_pools(n_episodes),
                                    env.max_steps // 2, env.max_steps)
     assert list(scenarios) == ablation_scenario_names(),         "ablation_scenario_names() is out of step with ablation_scenarios()"
-    if spec.scenario:
-        scenarios = {spec.scenario: scenarios[spec.scenario]}
+    if names is None and spec.scenario:
+        names = [spec.scenario]
+    if names is not None:
+        scenarios = {n: scenarios[n] for n in names}
     print(f"[eval] {spec.name}: {len(scenarios)} scenarios ...", flush=True)
     # In EVAL_WORKERS processes, as evaluate() runs (in-process if the pool
     # fails): in-process, 100 tasks took 1.1 h on the desktop (1.7 h for
@@ -458,6 +471,36 @@ def _new_record(name, spec, budget):
                            if cfg is not None else None),
             "settings": {"budget": None if name == REFERENCE else budget,
                          "device": str(device)}}
+
+
+def _cross_run(name, eval_episodes):
+    """Evaluate a trained specialist on CROSS_SCENARIOS into its record."""
+    spec = _spec_of(name)
+    path = _record_path(LOG_DIR, name)
+    record = _read_json(path)
+    t0 = time.time()
+    record["cross_eval"] = evaluate_run(spec, eval_episodes,
+                                        list(CROSS_SCENARIOS))
+    record["settings"]["cross_eval_episodes"] = int(eval_episodes)
+    record["settings"]["cross_eval_hours"] = (time.time() - t0) / 3600.0
+    _write_json(path, record)
+    print(f"[{name} seed {SEED}] cross-evaluated:")
+    for sc, e in record["cross_eval"].items():
+        print(f"  {sc:<26}{e['burden']:>8.2f} B  {e['score']:>11.3e} Pi")
+
+
+def _cross_status(tag, name, seed, eval_episodes):
+    """What a specialist's cross-evaluation needs: "cross", "done" or "missing"."""
+    path = _record_path(_seed_log_dir(tag, seed), name)
+    if not os.path.exists(path):
+        return "missing"
+    rec = _read_json(path)
+    if "eval" not in rec:
+        return "missing"
+    if (rec["settings"].get("cross_eval_episodes") != eval_episodes
+            or set(CROSS_SCENARIOS) - set(rec.get("cross_eval", {}))):
+        return "cross"
+    return "done"
 
 
 def _run(name, eval_episodes, budget, eval_only):
@@ -569,6 +612,8 @@ def _launch(job, settings):
         cmd += ["--budget", str(settings["budget"])]
     if action == "eval":
         cmd.append("--_eval-only")
+    if action == "cross":
+        cmd.append("--_cross")
     if workers <= 1:
         return subprocess.run(cmd, env=env).returncode
     log_dir = _seed_log_dir(tag, seed)
@@ -820,6 +865,90 @@ def _print_tier_means(rows, baseline):
         print(f"  {config_label(name):<44}" + "".join(cells))
 
 
+def cross_summary(tag):
+    """The specialists' paired Pi gain over saferl on every CROSS_SCENARIOS.
+
+    Rows are specialists, columns scenarios; a cell is the mean over seeds of
+    the paired dPi (% of saferl's on-spec ethanol) and the seeds significantly
+    better-worse. The last table splits each specialist's gain on its own
+    scenario into what any specialist gains there (the best other row: a
+    better policy) and the rest (knowing the task). Writes
+    ``results/log/<tag>/cross_vs_saferl.csv``.
+    """
+    results = load_results(tag)
+    ref = {r["seed"]: r for r in results.get(REFERENCE, [])}
+    names = [n for n in SPECIALIST_CONFIGS
+             if any("cross_eval" in r for r in results.get(n, []))]
+    if not ref or not names:
+        print(f"No cross-evaluated specialists (or no {REFERENCE}) under "
+              f"tag {tag}.")
+        return
+    cells = {}
+    for n in names:
+        runs = [dict(r, eval=r["cross_eval"]) for r in results[n]
+                if "cross_eval" in r]
+        for sc in CROSS_SCENARIOS:
+            cells[n, sc] = _paired_vs_full(runs, ref, sc)
+    rows = [{"config": n, "scenario": sc,
+             "d_pi_pct": c[_delta_key("score")],
+             "d_burden": c[_delta_key("burden")],
+             "seeds_better": c["seeds_score_better"],
+             "seeds_worse": c["seeds_score_worse"],
+             "paired_seeds": c["paired_seeds"]}
+            for (n, sc), c in cells.items()]
+    log_dir = os.path.join("results", "log", tag)
+    csv_path = os.path.join(log_dir, "cross_vs_saferl.csv")
+    with open(csv_path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    def cell(n, sc):
+        c = cells[n, sc]
+        d = c[_delta_key("score")]
+        if d is None:
+            return "-"
+        return (f"{d:+.1f}% {c['seeds_score_better']}-"
+                f"{c['seeds_score_worse']}")
+
+    short = {sc: (sc.replace("in_distribution", "undisturbed")
+                  .replace("mismatch_", "mm_").replace("_capacity", "")
+                  .replace("combo_staggered_", "combo_")
+                  .replace("_extreme", "_x"))[:15]
+             for sc in CROSS_SCENARIOS}
+    W = 30 + 17 * len(CROSS_SCENARIOS)
+    print(f"\n{'=' * W}\n  CROSS-EVALUATION: each specialist's paired dPi "
+          f"vs {REFERENCE} (% of its on-spec ethanol; seeds better-worse)\n"
+          f"{'=' * W}")
+    print(f"  {'specialist':<28}"
+          + "".join(f"{short[sc]:>17}" for sc in CROSS_SCENARIOS))
+    for n in names:
+        sc_own = ALL_CONFIGS[n].scenario
+        print(f"  {sc_own:<28}" + "".join(
+            f"{('[' + cell(n, sc) + ']') if sc == sc_own else cell(n, sc):>17}"
+            for sc in CROSS_SCENARIOS))
+    print("  [own scenario]")
+    print(f"\n  {'scenario':<28}{'own specialist':>16}{'best other':>14}"
+          f"{'from the task':>15}{'undisturbed':>13}")
+    for n in names:
+        sc = ALL_CONFIGS[n].scenario
+        own = cells[n, sc][_delta_key("score")]
+        others = [(cells[m, sc][_delta_key("score")], m) for m in names
+                  if m != n and cells[m, sc][_delta_key("score")] is not None]
+        best = max(others) if others else (None, None)
+        undist = cells[n, "in_distribution"][_delta_key("score")]
+        task = (own - best[0]) if own is not None and best[0] is not None \
+            else None
+        fmt = lambda v: "-" if v is None else f"{v:+.1f}%"  # noqa: E731
+        print(f"  {sc:<28}{fmt(own):>16}{fmt(best[0]):>14}{fmt(task):>15}"
+              f"{fmt(undist):>13}"
+              + (f"   (best other: {ALL_CONFIGS[best[1]].scenario})"
+                 if best[1] else ""))
+    print(f"{'=' * W}\n  'from the task' = own specialist - best other "
+          f"specialist on that scenario: what knowing the task adds beyond "
+          f"a better policy, the most z could gain there.\nwrote {csv_path}")
+
+
 def summarize(tag, baseline="full"):
     """Aggregate every evaluated run under the tag; write the table and plots.
 
@@ -940,9 +1069,15 @@ def _parse_args(argv):
                         choices=["full", REFERENCE],
                         help="the config every delta is paired against; "
                              f"{REFERENCE} reads the oracle headroom test")
+    parser.add_argument("--cross-eval", action="store_true",
+                        help="re-evaluate every trained specialist on the "
+                             "undisturbed pool and every specialist's "
+                             "scenario, then print the gain matrix")
     parser.add_argument("--_status", help=argparse.SUPPRESS)
     parser.add_argument("--_run", help=argparse.SUPPRESS)
     parser.add_argument("--_eval-only", action="store_true",
+                        help=argparse.SUPPRESS)
+    parser.add_argument("--_cross", action="store_true",
                         help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.budget is not None and args.budget <= META_ACTOR_WARMUP_ITERS:
@@ -956,7 +1091,23 @@ def main(argv=None):
     """Run the requested ablation runs, then summarize everything on disk."""
     args = _parse_args(argv)
     if args._run:
-        _run(args._run, args.eval_episodes, args.budget, args._eval_only)
+        if args._cross:
+            _cross_run(args._run, args.eval_episodes)
+        else:
+            _run(args._run, args.eval_episodes, args.budget, args._eval_only)
+        return 0
+    if args.cross_eval:
+        settings = {"tag": args.tag, "eval_episodes": args.eval_episodes,
+                    "budget": None, "workers": max(1, args.workers)}
+        status = {(n, s): _cross_status(args.tag, n, s, args.eval_episodes)
+                  for n in SPECIALIST_CONFIGS for s in args.seeds}
+        for (n, s), v in status.items():
+            print(f"    {v:<8}{n} seed {s}")
+        todo = [(n, s, "cross") for (n, s), v in status.items()
+                if v == "cross"]
+        if todo and not (args.dry_run or args.summarize_only):
+            run_jobs(todo, settings)
+        cross_summary(args.tag)
         return 0
     if args._status:
         # What one (config, seed) still needs, for the cluster's array jobs.

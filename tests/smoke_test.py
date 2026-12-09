@@ -1551,6 +1551,11 @@ def check_specialist():
         assert sched == (full[sc]["dist"] or [])
         assert [t.get("mismatch") for t in full[sc]["tasks"]] == (
             [mismatch] * len(tasks) if mismatch else [None] * len(tasks))
+    # The cross-evaluation's columns are evaluation scenarios, undisturbed first.
+    assert ablation.CROSS_SCENARIOS[0] == "in_distribution" and set(
+        ablation.CROSS_SCENARIOS) <= set(full)
+    assert ablation._cross_status("no_such_tag", "spec_leak_step", 0,
+                                  100) == "missing"
     with _raises(ValueError, "an undisturbed pool as a specialist scenario"):
         scenario_setup("in_distribution", onset, horizon)
     # The held-out check is the evaluation's episode on each task.

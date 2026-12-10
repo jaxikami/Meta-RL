@@ -280,6 +280,7 @@ class AblationConfig:
             oracle_task=self.oracle,
             gated=False if self.free else None,
             anchor_fault_frac=0.0 if self.free else None,
+            anchor_weight=meta.anchor_weight, noregress=meta.noregress,
             blurb=f"ablation of meta: {self.label}")
 
 

@@ -1812,6 +1812,53 @@ def check_selection_logic():
     print("  selection logic OK")
 
 
+def check_training_mismatch():
+    """Multi-task training plants run a mismatch; tier 3 stays beyond it."""
+    from metarl.training.config import (META_MISMATCH_PROB, META_MISMATCH_RANGES,
+                                        EVAL_MISMATCH)
+    from metarl.training.tasks import draw_mismatch
+    from metarl.training import train as train_module
+    from metarl.training.arms import get_arm
+    from metarl.env.adapter import MISMATCH_LABEL_KIND
+    from metarl.env.mismatch import MISMATCH_TERMS, FLOW_TERMS
+    assert set(META_MISMATCH_RANGES) == set(MISMATCH_TERMS) | set(FLOW_TERMS)
+    assert set(MISMATCH_LABEL_KIND) == set(META_MISMATCH_RANGES)
+    for name, spec in EVAL_MISMATCH.items():
+        for term, v in spec.items():
+            lo, hi = META_MISMATCH_RANGES[term]
+            assert not lo <= v <= hi, f"tier 3's {name} lies in training"
+    rng = np.random.default_rng(0)
+    draws = [draw_mismatch(rng) for _ in range(4000)]
+    hit = [d for d in draws if d]
+    assert abs(len(hit) / len(draws) - META_MISMATCH_PROB) < 0.03
+    assert all(len(d) == 1 and META_MISMATCH_RANGES[t][0] <= v
+               <= META_MISMATCH_RANGES[t][1] for d in hit for t, v in d.items())
+    # A mismatched plant is labelled off-model from its first step (the
+    # gate's target), a fault's own label taking over once it is evident.
+    env = make_env()
+    task = nominal_task()
+    env.set_task(task)
+    env.reset()
+    assert env.fault_label() == 0
+    env.set_task({**task, "mismatch": {"feed_curve": 0.8}})
+    env.reset()
+    assert env.fault_label() == DISTURBANCE_KIND_INDEX["feed_gain"]
+    env.set_task({**task, "mismatch": {"feed_curve": 1.0}})
+    env.reset()
+    assert env.fault_label() == 0, "a nominal term is no mismatch"
+    # Every multi-task arm's collector draws them; specialists and the
+    # nominal stage do not.
+    for arm, want in (("meta", True), ("saferl", True),
+                      ("saferl_scratch", False)):
+        col = train_module._Collector(env, None, None, get_arm(arm),
+                                      lambda tid: task, None,
+                                      np.random.default_rng(0), None)
+        got = [col._draw(0)[1].get("mismatch") for _ in range(200)]
+        assert any(got) == want, arm
+    print("  training mismatch OK (tier 3 outside every range; labelled "
+          "from t = 0; drawn by every multi-task arm)")
+
+
 def check_cerl_stages():
     """saferl trains in two stages and the shared shield follows them."""
     from metarl.training import train as train_module
@@ -1824,7 +1871,14 @@ def check_cerl_stages():
     assert warm_sources("meta") == ["saferl", "saferl_scratch"]
     scratch, stage2 = ARMS["saferl_scratch"], ARMS["saferl"]
     assert not scratch.warm_start and not stage2.use_context
-    assert not stage2.multitask
+    # Stage 2 trains on meta's distribution without z, freely, with stage 1
+    # as its fallback; meta differs from it in z (and the gate) alone.
+    meta = ARMS["meta"]
+    assert stage2.multitask and meta.multitask
+    assert stage2.anchor_weight == meta.anchor_weight == 0.0
+    assert stage2.noregress == meta.noregress == "score"
+    assert train_module._noregress_mode(scratch) is None
+    assert train_module._noregress_mode(stage2) == "score"
     assert all(getattr(scratch, k) == getattr(stage2, k)
                for k in ("lagrangian", "action_mask", "apn", "apn_soft"))
     # Both stages refine the shield the evaluation shares (saferl's), so
@@ -1886,6 +1940,7 @@ def main():
     check_shield()
     check_selection_logic()
     check_cerl_stages()
+    check_training_mismatch()
     check_branched_rollouts_and_pool()
     print(f"\nALL SMOKE CHECKS PASSED ({time.time() - t0:.0f}s)")
 

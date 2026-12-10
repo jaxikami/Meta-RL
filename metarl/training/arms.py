@@ -38,7 +38,7 @@ class ArmSpec:
     def __init__(self, name, label, multitask, use_context, lagrangian,
                  action_mask, apn, blurb, apn_soft=False, warm_start=None,
                  oracle_task=False, gated=None, anchor_fault_frac=None,
-                 anchor_weight=None, scenario=None):
+                 anchor_weight=None, scenario=None, noregress="branch"):
         """Record one arm's configuration.
 
         Args:
@@ -69,6 +69,12 @@ class ArmSpec:
                 training episode and held-out check runs: a specialist on one
                 task, the per-task headroom test. Selection then scores that
                 scenario alone, without no-regression.
+            noregress: How a warm-started arm is held to its source.
+                "branch": no held-out branch may regress (NO_REGRESS_*), and
+                the anchor adapts per fault kind. "score": only the smoothed
+                held-out score must beat the source's, and the source's own
+                weights are the fallback (the crash guard of an arm trained
+                freely, without the anchor).
         """
         self.name = name
         self.label = label
@@ -84,6 +90,10 @@ class ArmSpec:
         self.anchor_fault_frac = anchor_fault_frac
         self.anchor_weight = anchor_weight
         self.scenario = scenario
+        if noregress not in ("branch", "score"):
+            raise ValueError(f"noregress must be 'branch' or 'score', got "
+                             f"{noregress!r}")
+        self.noregress = noregress
         self.blurb = blurb
 
     def summary(self):
@@ -105,6 +115,8 @@ class ArmSpec:
             s += f" anchor={self.anchor_weight:g}"
         if self.scenario:
             s += f" scenario={self.scenario}"
+        if self.warm_start and self.noregress != "branch":
+            s += f" noregress={self.noregress}"
         return s
 
 
@@ -117,6 +129,16 @@ class ArmSpec:
 # +5.1 / +2.1 / +0.0% (seeds 0, 2, 1) over 1,300-1,690 iterations without a
 # collapse. saferl is that second stage, so meta starts from a converged CERL
 # agent and is compared against it.
+#
+# Stage 2 trains on meta's training distribution (fresh prior tasks, faults,
+# plant-model mismatch), with no anchor and selected on the held-out score
+# with stage 1 as the fallback (``noregress="score"``). Until Dec 2026 it
+# trained on the nominal task under the anchor and per-branch no-regression,
+# and a specialist trained that way on one leak scenario (Rorqual, Dec 9) beat
+# it by +6.7% Pi on the undisturbed tasks and by +8 to +22% on four other
+# scenarios: the nominal stage was under-trained, and meta, held to it, tied
+# it. ADAPT = meta - saferl now differs in z alone, and meta drops the anchor
+# for the same reason.
 ARMS = {
     "saferl_scratch": ArmSpec(
         "saferl_scratch", "SAFERL_SCRATCH", multitask=False,
@@ -125,15 +147,16 @@ ARMS = {
         blurb="CERL, stage 1: from a random initialization on the nominal "
               "regime"),
     "saferl": ArmSpec(
-        "saferl", "SAFERL", multitask=False, use_context=False,
+        "saferl", "SAFERL", multitask=True, use_context=False,
         lagrangian=True, action_mask=True, apn=True, apn_soft=False,
-        warm_start="saferl_scratch",
-        blurb="constrained RL on the nominal regime: duals + stage mask + "
-              "action projection (stage 2: trained on from stage 1's best)"),
+        warm_start="saferl_scratch", anchor_weight=0.0, noregress="score",
+        blurb="constrained RL: duals + stage mask + action projection "
+              "(stage 2: trained on from stage 1's best across fresh "
+              "disturbed regimes, without task inference)"),
     "meta": ArmSpec(
         "meta", "META", multitask=True, use_context=True,
         lagrangian=True, action_mask=True, apn=True, apn_soft=False,
-        warm_start="saferl",
+        warm_start="saferl", anchor_weight=0.0, noregress="score",
         blurb="meta-RL across fresh disturbed regimes: duals + stage mask + "
               "action projection + latent task inference, from saferl's "
               "policy, which acts until the latent detects a fault"),

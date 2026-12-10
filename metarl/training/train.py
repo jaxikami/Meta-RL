@@ -61,7 +61,7 @@ from metarl.training.early_stopping import EarlyStopper, time_budget_stop
 from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool,
                                    corner_risk, make_corner_tasks,
                                    MagnitudeStratifier, as_fault_schedule,
-                                   maybe_schedule_disturbance)
+                                   draw_mismatch, maybe_schedule_disturbance)
 from metarl.training.rollouts import collect_rollout, ingest_episode_record
 from metarl.training.heldout import (blended_heldout_score, _anchor_drift,
                                      _adapt_anchor, _anchor_kind_log,
@@ -114,6 +114,11 @@ class _Collector:
         # episode runs it, a rotating reactor drawn per episode.
         self.scenario = scenario
         self.patterns = META_FAULT_PATTERNS if spec.multitask else None
+        # A multi-task arm's plant runs a mismatch in META_MISMATCH_PROB of
+        # its episodes, drawn from its own stream so the faults' stay as they
+        # were.
+        self.mismatch_rng = (np.random.default_rng(SEED + 5)
+                             if self.multitask and scenario is None else None)
         self.draw_task, self.strat, self.rng = draw_task, strat, rng
         self.job_rng = np.random.default_rng(SEED + 3)
         self.pool = pool
@@ -121,6 +126,10 @@ class _Collector:
     def _draw(self, tid):
         """One episode's (task id, task, fault schedule, seed)."""
         task = self.draw_task(tid)
+        if self.mismatch_rng is not None:
+            mismatch = draw_mismatch(self.mismatch_rng)
+            if mismatch:
+                task = {**task, "mismatch": mismatch}
         if self.scenario is not None:
             sched = as_fault_schedule(self.scenario,
                                       int(self.rng.integers(N_REACTORS)))
@@ -324,7 +333,9 @@ def _warm_start(spec, agent, n_collect):
           f"iteration(s), anchor weight {anchor:g} "
           f"(x{fault_frac:g} after a fault), adapted per fault "
           f"kind; no-regression selection "
-          + ("off (a specialist)" if spec.scenario else "on"))
+          + {None: "off (a specialist)", "branch": "on (every branch)",
+             "score": "on the held-out score (source as fallback)"}[
+              _noregress_mode(spec)])
     print(f"  adapting actor: weight decay toward {spec.warm_start}; "
           f"exploration noise "
           + ("white" if agent.explore_noise_beta == 0.0 else
@@ -505,6 +516,17 @@ def train_with_sources(arm):
     return _train(arm)
 
 
+def _noregress_mode(spec):
+    """How a run is held to its source: "branch", "score" or None.
+
+    A specialist is selected on its scenario's score alone: whatever it gives
+    up elsewhere is the point of the test.
+    """
+    if not spec.warm_start or spec.scenario:
+        return None
+    return spec.noregress
+
+
 def _heldout_score(spec, env, agent, heldout, pool=None, gate_skip=()):
     """One held-out check: the blend, or a specialist's own scenario."""
     if spec.scenario:
@@ -576,7 +598,7 @@ def _train(arm):
     # A specialist is selected on its scenario's score alone: whatever it
     # gives up elsewhere is the point of the test. Its source's score there
     # still sets how many violations a selectable check may have.
-    no_regress = bool(spec.warm_start) and not spec.scenario
+    no_regress = _noregress_mode(spec) == "branch"
     ref_score = (_noregress_reference(spec, env, src, heldout)
                  if spec.warm_start else None)
     gate_skip = _gate_skip(spec, ref_score)
@@ -603,6 +625,23 @@ def _train(arm):
     stopper = _early_stopper(**limits)
 
     best = _Selection(**limits)
+    if _noregress_mode(spec) == "score":
+        # The crash guard: the source's policy, as loaded, is the fallback,
+        # and a check replaces it only with a higher smoothed held-out score.
+        # Specialists trained without it collapsed (all three drain_head
+        # seeds and one feed_gain seed diverged ~140 iterations after the
+        # actor's release and were selected at their worse pre-collapse
+        # checks).
+        os.makedirs(POLICY_DIR, exist_ok=True)
+        agent.save(arm_paths(spec)[1])
+        best.feasible, best.iteration = True, 0
+        best.score, best.eth = ref_score["score"], ref_score["on_spec_ethanol"]
+        best.viol = ref_score["gate_violations"]
+        best.worst = ref_score["gate_viol_tail"]
+        best.panel_viol = ref_score["disturbed_violations"]
+        print(f"  crash guard: {spec.warm_start}'s policy is the fallback; a "
+              f"check is selected only above its held-out score "
+              f"{best.score:.4e}")
     # The scores of the last selectable checks: selection and early stopping
     # read their mean (SELECT_SMOOTH_CHECKS).
     recent = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
@@ -740,7 +779,10 @@ def _train(arm):
 def _print_summary(spec, agent, best, ref_score, gate_skip, log, ho):
     """What selection picked, what each gate rejected, and warnings."""
     label = spec.label
-    no_regress = bool(spec.warm_start) and not spec.scenario
+    no_regress = _noregress_mode(spec) == "branch"
+    if _noregress_mode(spec) == "score" and best.iteration == 0:
+        print(f"[{label}] WARNING: no check beat {spec.warm_start}'s held-out "
+              f"score; the selected checkpoint is that policy.")
     if spec.scenario:
         gate_src = spec.scenario
     elif spec.multitask:

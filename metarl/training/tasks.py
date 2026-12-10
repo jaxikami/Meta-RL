@@ -14,7 +14,8 @@ from metarl.env.faults import (PLANT_DISTURBANCES, DISTURBANCE_ALIASES,
                                ADDITIVE_DISTURBANCES,
                                parse_active_disturbances)
 from metarl.env.adapter import PlantFermentationEnv
-from metarl.training.config import (HELDOUT_CORNER_TASKS, HELDOUT_CORNER_SEED,
+from metarl.training.config import (META_MISMATCH_PROB, META_MISMATCH_RANGES,
+                                    HELDOUT_CORNER_TASKS, HELDOUT_CORNER_SEED,
                                     HELDOUT_CORNER_CANDIDATES,
                                     RESET_LAMBDAS_PER_EPISODE,
                                     META_DISTURB_PROB, META_DISTURB_KINDS,
@@ -90,6 +91,21 @@ def make_corner_tasks(n=None, seed=None, candidates=None):
     pool = [sample_task(rng) for _ in range(max(candidates, n))]
     pool.sort(key=corner_risk, reverse=True)
     return pool[:n]
+
+
+def draw_mismatch(rng, prob=None):
+    """A training plant's mismatch spec ({term: value}), or None.
+
+    With probability ``prob`` (META_MISMATCH_PROB), one term of
+    META_MISMATCH_RANGES, uniform over its range.
+    """
+    p = META_MISMATCH_PROB if prob is None else prob
+    if rng.random() >= p:
+        return None
+    terms = sorted(META_MISMATCH_RANGES)
+    term = terms[int(rng.integers(len(terms)))]
+    lo, hi = META_MISMATCH_RANGES[term]
+    return {term: float(rng.uniform(lo, hi))}
 
 
 def resolve_reactor(kind, reactor, index=0):

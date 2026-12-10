@@ -172,6 +172,22 @@ NET_WEIGHT_DECAY = 1e-2
 # undisturbed steps, and every faulted episode is undisturbed up to its onset,
 # so ~60% of the steps stay undisturbed at 0.7.
 META_DISTURB_PROB = 0.7
+# Plant-model mismatch in training (metarl.env.mismatch): the share of training
+# episodes of a multi-task arm whose plant runs one off-model term, drawn
+# uniformly from its range below. The Dec 2026 specialist cross-evaluation
+# found knowing the task paid only under a mismatch (mismatch_feed_curve: its
+# specialist 7.45e7 Pi, the best general policy 6.68e7), which no training
+# plant had. Each range stops short of EVAL_MISMATCH's value for that term,
+# so tier 3 stays an extrapolation, as tier 1 is for the fault magnitudes.
+META_MISMATCH_PROB = 0.25
+META_MISMATCH_RANGES = {
+    "r1": (0.7, 1.4), "r2": (0.7, 1.4), "r3": (0.7, 1.4), "r4": (0.7, 1.4),
+    "qG": (0.75, 1.35), "qX": (0.75, 1.35),
+    "qF": (0.6, 1.6), "qHMF": (0.6, 1.6), "qACT": (0.6, 1.6),
+    "death": (0.5, 2.4),
+    "feed_curve": (0.7, 1.4),
+    "drain_head": (0.0, 0.7),
+}
 META_DISTURB_KINDS = (
     "leak", "feed_gain", "feed_conc", "disturb_kinetics_decay",
     "toxin_spike", "cell_viability", "contamination", "downstream_rate",

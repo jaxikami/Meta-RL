@@ -15,7 +15,7 @@ export PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=4
 # Every job writes to policy/<tag>/ and results/{log,plot}/<tag>/ (the
 # five-reactor study under five_reactor/), so one tag ties the steps together.
-export PLANT_RUN_TAG="${PLANT_RUN_TAG:-fair3}"
+export PLANT_RUN_TAG="${PLANT_RUN_TAG:-fair4}"
 # GPU memory cap for the process, in GiB: 14 GiB = 15.0 GB. Training measured
 # ~1.6 GB, so the cap only turns a runaway into an error.
 export PLANT_GPU_MEM_GB=14

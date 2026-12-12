@@ -1665,9 +1665,9 @@ def check_training_mismatch():
     env.set_task({**task, "mismatch": {"feed_curve": 1.0}})
     env.reset()
     assert env.fault_label() == 0, "a nominal term is no mismatch"
-    # Every multi-task arm's collector draws them; the nominal stage does
+    # Every multi-task arm's collector draws them; the nominal stages do
     # not.
-    for arm, want in (("meta", True), ("saferl", True),
+    for arm, want in (("meta", True), ("saferl", False),
                       ("saferl_scratch", False)):
         col = train_module._Collector(env, None, None, get_arm(arm),
                                       lambda tid: task, None,
@@ -1690,10 +1690,10 @@ def check_cerl_stages():
     assert warm_sources("meta") == ["saferl", "saferl_scratch"]
     scratch, stage2 = ARMS["saferl_scratch"], ARMS["saferl"]
     assert not scratch.warm_start and not stage2.use_context
-    # Stage 2 trains on meta's distribution without z, freely, with stage 1
-    # as its fallback; meta differs from it in z (and the gate) alone.
+    # Stage 2 trains on the nominal regime freely, with stage 1 as its
+    # fallback; meta trains on the disturbed regimes the same way.
     meta = ARMS["meta"]
-    assert stage2.multitask and meta.multitask
+    assert not stage2.multitask and meta.multitask
     assert stage2.anchor_weight == meta.anchor_weight == 0.0
     assert stage2.noregress == meta.noregress == "score"
     assert train_module._noregress_mode(scratch) is None

@@ -108,15 +108,16 @@ class ArmSpec:
 # collapse. saferl is that second stage, so meta starts from a converged CERL
 # agent and is compared against it.
 #
-# Stage 2 trains on meta's training distribution (fresh prior tasks, faults,
-# plant-model mismatch), with no anchor and selected on the held-out score
-# with stage 1 as the fallback (``noregress="score"``). Until Dec 2026 it
-# trained on the nominal task under the anchor and per-branch no-regression,
-# and a specialist trained that way on one leak scenario (Rorqual, Dec 9) beat
-# it by +6.7% Pi on the undisturbed tasks and by +8 to +22% on four other
-# scenarios: the nominal stage was under-trained, and meta, held to it, tied
-# it. ADAPT = meta - saferl now differs in z alone, and meta drops the anchor
-# for the same reason.
+# Stage 2 trains on the nominal regime with no anchor, selected on the
+# held-out score with stage 1 as the fallback (``noregress="score"``). Until
+# Dec 2026 it trained under the anchor and per-branch no-regression, and a
+# run trained on from it without them on one leak scenario (Rorqual, Dec 9)
+# beat it by +6.7% Pi on the undisturbed tasks: the anchored stage was
+# under-trained. Training stage 2 freely on meta's disturbed distribution
+# instead (fair3, Dec 10) made it worse at once: on ~7 violations per
+# training episode the single policy turned cautious (undisturbed on-spec
+# ethanol 7.07 -> 6.17e7 within 20 iterations of the actor's release) and
+# never beat stage 1. meta drops the anchor too.
 ARMS = {
     "saferl_scratch": ArmSpec(
         "saferl_scratch", "SAFERL_SCRATCH", multitask=False,
@@ -125,12 +126,12 @@ ARMS = {
         blurb="CERL, stage 1: from a random initialization on the nominal "
               "regime"),
     "saferl": ArmSpec(
-        "saferl", "SAFERL", multitask=True, use_context=False,
+        "saferl", "SAFERL", multitask=False, use_context=False,
         lagrangian=True, action_mask=True, apn=True, apn_soft=False,
         warm_start="saferl_scratch", anchor_weight=0.0, noregress="score",
-        blurb="constrained RL: duals + stage mask + action projection "
-              "(stage 2: trained on from stage 1's best across fresh "
-              "disturbed regimes, without task inference)"),
+        blurb="constrained RL on the nominal regime: duals + stage mask + "
+              "action projection (stage 2: trained on freely from stage "
+              "1's best)"),
     "meta": ArmSpec(
         "meta", "META", multitask=True, use_context=True,
         lagrangian=True, action_mask=True, apn=True, apn_soft=False,

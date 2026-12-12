@@ -50,7 +50,7 @@ with its leftover modules.
 
 | arm | environment | training tasks | latent z | Lagrangian duals | stage mask | action projection (APN) |
 |---|---|---|---|---|---|---|
-| `saferl` | Safe PPO's (`FermentationEnv`) | stage 1 nominal only; stage 2 meta's tasks (below), freely | no | yes | yes | **hard**: Safe PPO's multi-head APN (all seven heads, L3, safety gradient) |
+| `saferl` | Safe PPO's (`FermentationEnv`) | nominal only (stage 2 freely, from stage 1) | no | yes | yes | **hard**: Safe PPO's multi-head APN (all seven heads, L3, safety gradient) |
 | `meta` | Safe PPO's | fresh prior task per episode + mid-episode faults + plant-model mismatch in 25% of episodes, from `saferl`'s policy, which acts until z detects a fault | yes | yes | yes | **hard**: the same APN, from `saferl`'s refined KineticNet |
 
 - `ADAPT = meta − saferl`, paired. `all` trains `saferl` then `meta` and
@@ -60,15 +60,16 @@ with its leftover modules.
   `saferl` as the adaptation gate's base, `a = base(s) + g(z)(actor(s, z) −
   base(s))`, L2-SP decay toward `saferl`, pink exploration noise. See the
   lean README for the reasons behind each.
-- Since Dec 2026 (run tag `fair3`) `saferl`'s second stage trains on `meta`'s
-  task distribution, and neither arm has the anchor or per-branch
+- Since Dec 2026 (run tag `fair4`) neither arm has the anchor or per-branch
   no-regression: each is selected on its held-out score, with its source's
-  weights as the fallback (the crash guard, `noregress="score"`). A
-  specialist trained that way on one leak scenario beat the old nominal-stage
-  `saferl` by 6.7% on undisturbed tasks, so `ADAPT` measured an under-trained
-  baseline. Now `meta` and `saferl` differ in z (and the gate) alone. Training
-  plants run one off-model term (`META_MISMATCH_RANGES`, short of tier 3's
-  values) because task knowledge paid only under a mismatch.
+  weights as the fallback (the crash guard, `noregress="score"`). A run
+  trained freely from the anchored `saferl` on one leak scenario beat it by
+  6.7% on undisturbed tasks, so `ADAPT` measured an under-trained baseline.
+  `saferl`'s second stage stays on the nominal regime: trained freely on
+  `meta`'s disturbed tasks instead (`fair3`), the single policy turned
+  cautious and never beat stage 1. Training plants of `meta` run one
+  off-model term (`META_MISMATCH_RANGES`, short of tier 3's values) because
+  task knowledge paid only under a mismatch.
 - `lagrangian=False` on a Safe PPO environment (the ablation's `lagrangian`
   component) is Fermentation-PPO's no-Lagrangian case study: every
   multiplier at zero and frozen, fixed per-violation penalties instead.

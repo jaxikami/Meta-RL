@@ -23,7 +23,7 @@ from metarl.training.config import (SELECT_MAX_WORST_VIOL, SELECT_VIOL_WEIGHT,
                                     NO_REGRESS_TAIL_REL,
                                     NO_REGRESS_ETH_REL_CLEAN,
                                     NO_REGRESS_CLEAN_VIOL)
-from metarl.training.rollouts import branched_rollouts, scenario_rollouts
+from metarl.training.rollouts import branched_rollouts
 from metarl.training.metrics import (latent_separability, gate_opening,
                                      _finite_mean)
 
@@ -103,7 +103,14 @@ def blended_heldout_score(env, agent, tasks, z_mode="mean", disturbed=True,
               "viol_worst", "viol_per_task", "eth_per_task", "gate_late"):
         out[f"undisturbed_{k}"] = base[k]
     if not disturbed:
-        return _single_branch(out, base)
+        for k in ("violations", "reward", "on_spec_ethanol", "score",
+                  "viol_worst"):
+            out[f"disturbed_{k}"] = base[k]
+        out["gate_violations"] = base["violations"]
+        out["gate_viol_worst"] = base["viol_worst"]
+        out["gate_viol_tail"] = base["viol_tail"]
+        out["panel"] = {}
+        return out
     panel = [_score_rows([rows[k + 1] for rows in per_task], price)
              for k in range(len(faults))]
     names = [branch_name(f[0], f[1]) for f in faults]
@@ -126,43 +133,6 @@ def blended_heldout_score(env, agent, tasks, z_mode="mean", disturbed=True,
                         "viol_per_task", "eth_per_task", "gate_late")}
                     for name, p in zip(names, panel)}
     return out
-
-
-def _single_branch(out, base):
-    """Fill ``out`` as a held-out score with one branch (no panel)."""
-    for k in ("violations", "reward", "on_spec_ethanol", "score",
-              "viol_worst"):
-        out[f"disturbed_{k}"] = base[k]
-    out["gate_violations"] = base["violations"]
-    out["gate_viol_worst"] = base["viol_worst"]
-    out["gate_viol_tail"] = base["viol_tail"]
-    out["panel"] = {}
-    return out
-
-
-def scenario_heldout_score(env, agent, tasks, schedule, z_mode="mean",
-                           pool=None):
-    """A specialist's held-out score: every task under one fault schedule.
-
-    Shaped as ``blended_heldout_score``'s undisturbed-only result, the
-    ``undisturbed_*`` keys holding the scenario's numbers. ``tasks`` carry
-    the scenario's mismatch, if any; "rotate" reactors resolve per task index
-    as the evaluation resolves them.
-    """
-    schedules = [list(schedule)]
-    if pool is not None:
-        per_task = [f.result() for f in pool.scenarios_async(
-            agent, tasks, schedules, z_mode, traced=(False,))]
-    else:
-        per_task = [scenario_rollouts(env, agent, t, schedules, z_mode,
-                                      index=i)
-                    for i, t in enumerate(tasks)]
-    base = _score_rows([rows[0] for rows in per_task], violation_price())
-    out = dict(base)
-    for k in ("violations", "reward", "on_spec_ethanol", "score",
-              "viol_worst", "viol_per_task", "eth_per_task", "gate_late"):
-        out[f"undisturbed_{k}"] = base[k]
-    return _single_branch(out, base)
 
 
 def _gap_without_worst_task(gaps):

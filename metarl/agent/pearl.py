@@ -98,8 +98,7 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                  fault_cls_weight=0.0, train_gate_open=False,
                  encoder_update_every=1, history_hidden=256,
                  history_layers=2, history_attn_dim=64, history_attn_heads=4,
-                 history_skip=128, head_hidden=256, critic_detach_z=False,
-                 oracle_task=False):
+                 history_skip=128, head_hidden=256, critic_detach_z=False):
         """Initialise the agent.
 
         Arguments are the lean agent's, plus the token networks' shape:
@@ -125,28 +124,10 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         ``critic_detach_z`` stops the Bellman loss from reaching the encoder
         through z, which then learns from the KL, aux, gate and fault-kind
         losses only (VariBAD-style).
-
-        ``oracle_task`` replaces inference with the truth, for the headroom
-        test: z is the plant's standardized EFFECTIVE task descriptor (faults
-        included) read from ``oracle_env`` before every action, and the
-        replay's stored descriptor in the updates, so the latent is
-        ``TASK_CONTEXT_DIM`` wide and the encoder is never stepped. The
-        stored descriptor is the one after its transition's step, so z leads
-        the acting one by a decision at a fault's onset only. The descriptor
-        holds no structural model error (tier T3).
         """
         self._check_args(explore_noise_beta, adapt_gate, use_context,
                          critic_privileged_dim, aux_state_targets, aux_mode,
                          aux_sample_frac, encoder_update_every)
-        if oracle_task and not use_context:
-            raise ValueError("oracle_task needs use_context: the true task "
-                             "takes z's place")
-        self.oracle_task = bool(oracle_task)
-        # The environment the oracle reads the task from (_build_agent binds
-        # the one this agent acts in).
-        self.oracle_env = None
-        if self.oracle_task:
-            latent_dim = TASK_CONTEXT_DIM
         self.explore_noise_beta = float(explore_noise_beta)
         self._explore_seq = None
         self._explore_t = 0
@@ -227,7 +208,6 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                            "encoder_hidden": int(encoder_hidden),
                            "latent_dim": int(self._z_dim),
                            "adapt_gate": bool(self.adapt_gate),
-                           "oracle_task": self.oracle_task,
                            "task_context_dim": int(TASK_CONTEXT_DIM),
                            "obs_layout": int(OBS_LAYOUT_VERSION)}
         self.obs_norm = RunningObsNorm(obs_dim).to(device) if obs_norm else None

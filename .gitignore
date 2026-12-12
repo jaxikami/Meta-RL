@@ -28,3 +28,4 @@ slurm_logs/
 
 # Narval run outputs, copied back (cluster/README.md section 4).
 narval_fair/
+temp_test/

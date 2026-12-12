@@ -53,38 +53,6 @@ These jobs produce every result the manuscript reports:
 | Case study 2: meta-RL trained with vs without the known change (and adaptive vs frozen z), both test cases | 7, 8 | `five_reactor/results/` |
 | Component ablation: z x multi-task factorial (the introduction's TODO) | 9, 10, 12 | `results/log/ablation_fair2/summary.csv`, `results/plot/ablation_fair2/` |
 | Layer ablation: meta without the Lagrangian, the stage mask, the APN or the warm start (contribution 1) | 9, 11, 12 | the same summary, rows `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` |
-| Headroom test: meta with the true task in z's place (`oracle`), and ungated without the post-fault anchor (`oracle_free`), each against its seed's saferl on the grid and tiers T1–T3 | 9, 10, 14, 15 | `results/log/ablation_fair2/summary_vs_saferl.csv`, step 15's log (per-tier table) |
-| Per-task headroom test: saferl with no anchor trained on one scenario (`spec_<scenario>`), against its seed's saferl on that scenario | 9, 16, 17 | `results/log/ablation_fair2/summary_vs_saferl.csv`, step 17's log |
-| Cross-evaluation of the specialists: how much of each one's gain is knowing its task, not a better policy | 16, 18 | `results/log/ablation_fair2/cross_vs_saferl.csv`, step 18's log |
-
-**The headroom test (2026-12-05).** In `fair2` meta tied saferl and its
-actor ignored z, so steps 14–15 ask whether knowing the task is worth anything
-here at all. They reuse the ablation's saferl and full runs: on an ablation
-whose steps 9 and 10 are done, `bash cluster/submit_oracle.sh` submits just
-them. The ablation's evaluation now also runs case study 1's tiers (66
-scenarios, from 46), so step 15 first re-evaluates each seed's saferl and full
-from their checkpoints. The descriptor holds no structural model error, so the
-oracle knows nothing more than meta under T3. If `oracle_free` cannot beat
-saferl on T1 and T2, no design of z can, and the claim has to change.
-
-**The per-task headroom test (2026-12-08).** The Dec 7 oracle rerun did not
-beat saferl, but the oracle trains under meta's protocol (warm start, anchor,
-no-regression selection), which holds it near saferl, so steps 16–17 measure
-the headroom directly. Each `spec_<scenario>` is saferl, warm-started with no
-anchor, trained on one evaluation scenario only and selected on held-out
-tasks under it. It knows its task from t = 0, so it bounds what any task
-information is worth there. On an ablation whose step 9 is done,
-`bash cluster/submit_specialist.sh` submits them (18 runs, ~2 h each). If the
-specialists gain about 1% or less, the scenarios have no headroom and need
-redesigning. If they gain several percent, meta's training is what holds z back.
-
-**Cross-evaluation (2026-12-09).** The specialists gained 6–33% over saferl on
-4 of 6 scenarios, but they also beat saferl's undisturbed score, so part of
-that gain is a better policy rather than knowledge of the task. Step 18
-(`sbatch cluster/18_specialist_cross.sbatch`, CPU, once step 16 is done)
-re-evaluates each specialist on the undisturbed pool and on every
-specialist's scenario. On each scenario, the specialist's lead over the best
-other specialist is what knowing the task is worth, the most z could gain.
 
 Both ablation designs run over seeds 0–2 and share each seed's `saferl` and
 `full`. Together they are the full leave-one-out (`full` minus each of z,

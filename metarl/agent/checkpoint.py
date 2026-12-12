@@ -13,13 +13,17 @@ from metarl.agent.common import device
 
 # net_config entries added after checkpoints already existed, at the value
 # those checkpoints were trained with (none yet for the plant).
-LEGACY_NET_DEFAULTS = {"oracle_task": False}
+LEGACY_NET_DEFAULTS = {}
+# net_config entries since removed, at the value that makes a checkpoint
+# carrying them equivalent to one without (the oracle-task headroom test's
+# flag, Dec 2026: every checkpoint saved from then to its removal has it).
+RETIRED_NET_KEYS = {"oracle_task": False}
 
 # net_config entries that describe only what a context agent adds; compared
 # only when both sides have context, so saferl stays a warm-start source.
 ENCODER_NET_KEYS = ("encoder_layer_norm", "encoder_delta", "adapt_gate",
                     "task_context_dim", "encoder_recurrent", "encoder_hidden",
-                    "latent_dim", "oracle_task")
+                    "latent_dim")
 
 
 def _net_mismatch(stored, mine, compare_encoder):
@@ -34,6 +38,8 @@ def _net_mismatch(stored, mine, compare_encoder):
     Returns:
         Sorted list of differing keys, empty when compatible.
     """
+    stored = {k: v for k, v in stored.items()
+              if not (k in RETIRED_NET_KEYS and v == RETIRED_NET_KEYS[k])}
     have = {**LEGACY_NET_DEFAULTS, **stored}
     keys = set(have) | set(mine)
     if not compare_encoder:
@@ -41,36 +47,29 @@ def _net_mismatch(stored, mine, compare_encoder):
     return sorted(k for k in keys if have.get(k) != mine.get(k))
 
 
-def _film_padded(src, dst, where, z_dim, src_z_dim=None):
+def _film_padded(src, dst, where, z_dim):
     """Fit a source state dict to ``dst``'s shapes for a warm start.
 
     A FiLM projection WEIGHT reads the conditioning vector, whose first
     ``z_dim`` entries are the latent: those columns come back as zeros, so
     every layer keeps the source's modulation for any z, and the rest (the
-    critics' task descriptor and privileged state) is copied. A source whose
-    latent is ``src_z_dim`` wide (the oracle's is the descriptor's width)
-    keeps that rest too; a FiLM weight of any other width comes back all
-    zeros.
+    critics' task descriptor and privileged state) is copied. A FiLM weight of
+    another conditioning width comes back all zeros.
 
     Raises:
         ValueError: On a missing key or any other shape mismatch.
     """
-    src_z_dim = z_dim if src_z_dim is None else int(src_z_dim)
     out = {}
     for k, v in dst.items():
         if k not in src:
             raise ValueError(f"{where}: no tensor {k!r}")
         s = src[k]
         film = ".films." in f".{k}" and k.endswith(".proj.weight")
-        if s.shape == v.shape and (not film or src_z_dim == z_dim):
+        if s.shape == v.shape:
             out[k] = s
             if film:
                 out[k] = s.clone()
                 out[k][:, :z_dim] = 0.0
-        elif (film and s.shape[0] == v.shape[0]
-              and s.shape[1] - src_z_dim == v.shape[1] - z_dim):
-            out[k] = torch.zeros_like(v)
-            out[k][:, z_dim:] = s[:, src_z_dim:]
         elif film:
             out[k] = torch.zeros_like(v)
         else:
@@ -274,7 +273,7 @@ class CheckpointMixin:
                             ("critic_target", self.critic_target)):
             module.load_state_dict(_film_padded(
                 ckpt[key], module.state_dict(), f"{path} [{key}]",
-                self._z_dim, (ckpt.get("net") or {}).get("latent_dim")))
+                self._z_dim))
         self._restore_alpha_and_ret_rms(ckpt)
         self._restore_kinetic(path, ckpt)
         for key, want, have in self._safety_flag_mismatches(

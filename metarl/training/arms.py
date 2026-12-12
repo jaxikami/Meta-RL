@@ -37,8 +37,7 @@ class ArmSpec:
 
     def __init__(self, name, label, multitask, use_context, lagrangian,
                  action_mask, apn, blurb, apn_soft=False, warm_start=None,
-                 oracle_task=False, gated=None, anchor_fault_frac=None,
-                 anchor_weight=None, scenario=None, noregress="branch"):
+                 anchor_weight=None, noregress="branch"):
         """Record one arm's configuration.
 
         Args:
@@ -58,17 +57,7 @@ class ArmSpec:
             warm_start: Key of an arm whose trained checkpoint this arm starts
                 from; it is then anchored to that policy, selected against it
                 (NO_REGRESS_*) and, with context, gated (GATE_*).
-            oracle_task: z is the plant's true task descriptor, not inferred
-                (the headroom test's upper bound on inference).
-            gated: Act through the adaptation gate; None: ``arm_gated``'s
-                rule.
-            anchor_fault_frac: Share of the anchor kept after a fault; None:
-                META_ANCHOR_FAULT_FRAC.
             anchor_weight: Pre-fault anchor weight; None: META_ANCHOR_WEIGHT.
-            scenario: An evaluation scenario (``scenario_setup``) every
-                training episode and held-out check runs: a specialist on one
-                task, the per-task headroom test. Selection then scores that
-                scenario alone, without no-regression.
             noregress: How a warm-started arm is held to its source.
                 "branch": no held-out branch may regress (NO_REGRESS_*), and
                 the anchor adapts per fault kind. "score": only the smoothed
@@ -85,11 +74,7 @@ class ArmSpec:
         self.apn = bool(apn)
         self.apn_soft = bool(apn_soft)
         self.warm_start = warm_start
-        self.oracle_task = bool(oracle_task)
-        self.gated = gated
-        self.anchor_fault_frac = anchor_fault_frac
         self.anchor_weight = anchor_weight
-        self.scenario = scenario
         if noregress not in ("branch", "score"):
             raise ValueError(f"noregress must be 'branch' or 'score', got "
                              f"{noregress!r}")
@@ -99,22 +84,15 @@ class ArmSpec:
     def summary(self):
         """Render the arm's switches as a one-line string."""
         on = lambda b: "on" if b else "off"                # noqa: E731
-        z = "oracle" if self.oracle_task else on(self.use_context)
-        s = (f"multitask={on(self.multitask)} z={z} "
+        s = (f"multitask={on(self.multitask)} z={on(self.use_context)} "
              f"lagrangian={on(self.lagrangian)} mask={on(self.action_mask)} "
              f"apn={on(self.apn)}")
         if self.apn_soft and not self.apn:
             s += " apn_soft=on"
         if self.warm_start:
             s += f" warm={self.warm_start}"
-        if self.gated is not None:
-            s += f" gate={on(self.gated)}"
-        if self.anchor_fault_frac is not None:
-            s += f" anchor_after_fault={self.anchor_fault_frac:g}"
         if self.anchor_weight is not None:
             s += f" anchor={self.anchor_weight:g}"
-        if self.scenario:
-            s += f" scenario={self.scenario}"
         if self.warm_start and self.noregress != "branch":
             s += f" noregress={self.noregress}"
         return s
@@ -297,13 +275,9 @@ def _build_agent(env, arm, train_apn_if_missing=False, quiet=False):
                       train_gate_open=META_TRAIN_GATE_OPEN,
                       encoder_update_every=(META_ENCODER_UPDATE_EVERY
                                             if spec.multitask else 1),
-                      critic_detach_z=META_CRITIC_DETACH_Z,
-                      oracle_task=spec.oracle_task)
-    agent = PEARLAgent(env.stateDim, env.actionDim,
-                       use_context=spec.use_context, **kwargs)
-    if spec.oracle_task:
-        agent.oracle_env = env
-    return agent
+                      critic_detach_z=META_CRITIC_DETACH_Z)
+    return PEARLAgent(env.stateDim, env.actionDim,
+                      use_context=spec.use_context, **kwargs)
 
 
 def arm_gated(arm):
@@ -312,12 +286,9 @@ def arm_gated(arm):
     Only a warm-started context arm trained on the disturbed pool. The gate's
     detector is fitted to the fault flag, so nominal-only training never
     opens it: in the Narval ablation (Dec 2026) no_multitask's gate stayed at
-    0.00 and every seed evaluated digit for digit as its saferl. An arm's
-    ``gated`` overrides the rule (on only with context and a warm start).
+    0.00 and every seed evaluated digit for digit as its saferl.
     """
     spec = get_arm(arm)
-    if spec.gated is not None:
-        return bool(spec.gated and spec.use_context and spec.warm_start)
     return bool(spec.use_context and spec.warm_start and spec.multitask)
 
 

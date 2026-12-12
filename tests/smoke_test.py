@@ -1405,187 +1405,6 @@ def check_warm_start_and_gate():
           "and rollout weights)")
 
 
-def check_oracle_task():
-    """The headroom test's oracle: the true task as z, from a saferl source."""
-    from metarl.agent.checkpoint import _net_mismatch
-    from metarl.env.config import CTX_LEAK
-    from metarl.training.arms import arm_gated
-    from metarl.training.rollouts import scenario_rollouts
-    from metarl.training.evaluate import (ablation_scenarios,
-                                          ablation_scenario_names)
-    from metarl import ablation
-    torch.manual_seed(5)
-    env = PlantFermentationEnv(max_steps=60)
-    with tempfile.TemporaryDirectory() as d:
-        src, path = _saved_source(d)
-        agent = _ctx_agent(adapt_gate=True, oracle_task=True)
-        assert agent._z_dim == TASK_CONTEXT_DIM and agent.net_config["oracle_task"]
-        # A checkpoint from before the flag reads as a non-oracle one.
-        old = {k: v for k, v in agent.net_config.items() if k != "oracle_task"}
-        assert not _net_mismatch(old, {**agent.net_config, "oracle_task": False},
-                                 True)
-        agent.warm_start_from(path, anchor_weight=1.0)
-        agent.freeze_obs_norm()
-        # The wider latent: the actor acts as the source for every z, and the
-        # critics keep the source's task and plant-state modulation.
-        obs = torch.rand(8, STATE_DIM, device=device)
-        act = torch.rand(8, ACTION_DIM, device=device) * 2 - 1
-        priv = torch.rand(8, PRIVILEGED_STATE_DIM, device=device)
-        ctx = torch.randn(8, TASK_CONTEXT_DIM, device=device)
-        with torch.no_grad():
-            f = agent.actor.single_step_features(obs)
-            z0 = torch.zeros(8, src._z_dim, device=device)
-            m_src, _ = src.actor(f, z0)
-            q_src = src.critic(f, act, src._critic_cond(z0, ctx, priv))
-            z = torch.randn(8, TASK_CONTEXT_DIM, device=device) * 2
-            assert torch.allclose(agent.actor(f, z)[0], m_src, atol=1e-5)
-            for q, q_ref in zip(agent.critic(f, act,
-                                             agent._critic_cond(z, ctx, priv)),
-                                q_src):
-                assert torch.allclose(q, q_ref, atol=1e-4), "oracle critic"
-        with _raises(RuntimeError, "an unbound oracle acted"):
-            agent.clear_z()
-            agent.select_action(env.reset())
-        agent.oracle_env = env
-        # z is the plant's effective descriptor before every action, the
-        # fault included once it acts.
-        seen = []
-        act_fn = agent.select_action
-
-        def spy(state, deterministic=False):
-            out = act_fn(state, deterministic=deterministic)
-            want = np.clip(standardize_context(env.get_effective_context()),
-                           -6.0, 6.0)
-            seen.append(np.allclose(agent.z.cpu().numpy(), want, atol=1e-6))
-            return out
-
-        agent.select_action = spy
-        replay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
-                                       priv_dim=PRIVILEGED_STATE_DIM)
-        rng = np.random.default_rng(1)
-        for _ in range(2):
-            collect_rollout(env, agent, replay, 0, sample_task(rng),
-                            schedule=[("leak", 20, 0.01, 0)])
-        del agent.select_action
-        assert seen and all(seen), "oracle z is not the effective descriptor"
-        # A faulted branch steps a copy of the plant: the oracle must read
-        # that copy, not the undisturbed trunk it was branched from.
-        leak = []
-
-        def spy_branch(state, deterministic=False):
-            out = act_fn(state, deterministic=deterministic)
-            leak.append(float(agent.z[CTX_LEAK].cpu()))
-            return out
-
-        agent.select_action = spy_branch
-        scenario_rollouts(env, agent, sample_task(rng),
-                          [None, [("leak", 20, 0.01, 0)]])
-        del agent.select_action
-        assert max(leak) > 3.0, "the oracle missed the branch's fault"
-        z_fixed = np.full(TASK_CONTEXT_DIM, 0.5, dtype=np.float32)
-        agent.z_mode = "fixed"
-        agent.set_fixed_z(z_fixed)
-        agent.clear_z()
-        agent.select_action(env.reset(), deterministic=True)
-        assert np.allclose(agent.z.cpu().numpy(), z_fixed), "fixed z overridden"
-        agent.z_mode = "sample"
-        # Updates never step the encoder; every loss stays finite.
-        e0 = [p.detach().clone() for p in agent.encoder.parameters()]
-        for _ in range(2):
-            st = agent.update(replay, meta_batch=1, batch_size=16,
-                              context_size=CTX)
-        assert all(torch.equal(p0, p)
-                   for p0, p in zip(e0, agent.encoder.parameters()))
-        assert np.isfinite(st["actor_loss"]) and np.isfinite(st["gate_loss"])
-        p = os.path.join(d, "oracle.pth")
-        agent.save(p)
-        back = _ctx_agent(adapt_gate=True, oracle_task=True)
-        back.load(p)
-        with _raises(ValueError, "an oracle checkpoint loaded into meta"):
-            _ctx_agent(adapt_gate=True).load(p)
-    # The ablation's variants: oracle in meta's design, oracle_free ungated
-    # without the post-fault anchor, neither in a factorial design.
-    spec, free = (ablation.get_arm(ablation.ALL_CONFIGS[n].arm)
-                  for n in ablation.ORACLE_CONFIGS)
-    assert spec.oracle_task and free.oracle_task
-    assert arm_gated(spec) and not arm_gated(free)
-    assert spec.anchor_fault_frac is None and free.anchor_fault_frac == 0.0
-    assert not set(ablation.ORACLE_CONFIGS) & set(
-        ablation.factorial_configs(ablation.COMPONENTS))
-    oracle_env = make_env()
-    built = _build_agent(oracle_env, free, quiet=True)
-    assert built.oracle_task and built.oracle_env is oracle_env
-    assert not built.adapt_gate
-    pool = [nominal_task()]
-    names = list(ablation_scenarios(pool, pool, 100, 200))
-    assert names == ablation_scenario_names()
-    assert {ablation.scenario_tier(n) for n in names} == {
-        "ID", "grid", "T1", "T2", "T3"}
-    print("  oracle task OK (true descriptor as z before every action; warm "
-          "start keeps the source's policy and critics; encoder never steps; "
-          "own checkpoints; ablation variants and tiered scenarios)")
-
-
-def check_specialist():
-    """The per-task headroom test: a free saferl trained on one scenario."""
-    from metarl import ablation
-    from metarl.training.evaluate import scenario_setup, ablation_scenarios
-    from metarl.training.heldout import scenario_heldout_score
-    from metarl.training import train as train_module
-    t0 = time.time()
-    env = make_env()
-    onset, horizon = env.max_steps // 2, env.max_steps
-    assert not set(ablation.SPECIALIST_CONFIGS) & set(
-        ablation.factorial_configs(ablation.COMPONENTS))
-    tasks = make_task_pool(2, seed=5)
-    full = ablation_scenarios(tasks, tasks, onset, horizon)
-    for name, sc in zip(ablation.SPECIALIST_CONFIGS,
-                        ablation.SPECIALIST_SCENARIOS):
-        spec = ablation.get_arm(ablation.ALL_CONFIGS[name].arm)
-        assert (spec.scenario == sc and not spec.use_context
-                and spec.warm_start == "saferl" and spec.anchor_weight == 0.0
-                and spec.anchor_fault_frac == 0.0 and spec.multitask)
-        assert ablation._scenarios_of(name) == [sc]
-        # Training runs exactly what the evaluation runs.
-        sched, mismatch = scenario_setup(sc, onset, horizon)
-        assert sched == (full[sc]["dist"] or [])
-        assert [t.get("mismatch") for t in full[sc]["tasks"]] == (
-            [mismatch] * len(tasks) if mismatch else [None] * len(tasks))
-    # The cross-evaluation's columns are evaluation scenarios, undisturbed first.
-    assert ablation.CROSS_SCENARIOS[0] == "in_distribution" and set(
-        ablation.CROSS_SCENARIOS) <= set(full)
-    assert ablation._cross_status("no_such_tag", "spec_leak_step", 0,
-                                  100) == "missing"
-    with _raises(ValueError, "an undisturbed pool as a specialist scenario"):
-        scenario_setup("in_distribution", onset, horizon)
-    # The held-out check is the evaluation's episode on each task.
-    agent = _build_agent(env, "saferl", quiet=True)
-    for sc in ("leak_step", "mismatch_feed_curve"):
-        sched, mismatch = scenario_setup(sc, onset, horizon)
-        ho_tasks = train_module._with_mismatch(tasks, mismatch)
-        ho = scenario_heldout_score(env, agent, ho_tasks, sched)
-        rows = [scenario_rollouts(env, agent, t, [sched or None], index=i)[0]
-                for i, t in enumerate(full[sc]["tasks"])]
-        assert ho["undisturbed_viol_per_task"] == [
-            float(r["violations"]) for r in rows], sc
-        assert np.allclose(ho["undisturbed_eth_per_task"],
-                           [r["on_spec_ethanol"] for r in rows]), sc
-        assert ho["panel"] == {} and ho["gate_violations"] == ho["violations"]
-    # Every training episode carries the scenario, a rotating reactor drawn.
-    sched, _ = scenario_setup("leak_step", onset, horizon)
-    col = train_module._Collector(env, agent, None,
-                                  ablation.get_arm("abl_spec_leak_step"),
-                                  lambda tid: tasks[0], None,
-                                  np.random.default_rng(0), None,
-                                  scenario=sched)
-    drawn = [col._draw(0)[2] for _ in range(12)]
-    assert all(len(d) == len(sched) and d[0]["kind"] == sched[0]["kind"]
-               and d[0]["onset"] == onset for d in drawn)
-    assert {d[0]["reactor"] for d in drawn} == set(range(N_REACTORS))
-    print(f"  specialist OK ({time.time() - t0:.0f}s; trains and is checked "
-          f"on its evaluation scenario, free of the anchor)")
-
-
 def check_shield():
     """Safe PPO's APN: exact heads, projection, L3 and the actor's terms."""
     from metarl.apn.apn import HEADS, MultiHeadAPN, stage_mask
@@ -1846,8 +1665,8 @@ def check_training_mismatch():
     env.set_task({**task, "mismatch": {"feed_curve": 1.0}})
     env.reset()
     assert env.fault_label() == 0, "a nominal term is no mismatch"
-    # Every multi-task arm's collector draws them; specialists and the
-    # nominal stage do not.
+    # Every multi-task arm's collector draws them; the nominal stage does
+    # not.
     for arm, want in (("meta", True), ("saferl", True),
                       ("saferl_scratch", False)):
         col = train_module._Collector(env, None, None, get_arm(arm),
@@ -1935,8 +1754,6 @@ def main():
     check_history_windows()
     check_recurrent_encoder()
     check_warm_start_and_gate()
-    check_oracle_task()
-    check_specialist()
     check_shield()
     check_selection_logic()
     check_cerl_stages()

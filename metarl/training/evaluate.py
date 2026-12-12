@@ -370,53 +370,19 @@ def eval_scenarios(id_tasks, ood_tasks, onset, horizon):
 
 
 def ablation_scenarios(id_tasks, ood_tasks, onset, horizon):
-    """The component ablation's scenarios: both pools, the grid and the tiers.
+    """The component ablation's scenarios: both undisturbed pools and the grid.
 
-    Every ablation variant trains on the grid's distribution, so the grid
-    compares them fairly; the tiers (``eval_scenarios``) repeat case study
-    1's test beyond it on every seed. The grid and the undisturbed
-    in-distribution pool are untiered.
+    Every ablation variant trains on the grid's distribution, so it compares
+    them fairly. Untiered.
     """
     scenarios = {
         "in_distribution": {"tasks": id_tasks, "dist": None, "tier": None},
+        "out_of_distribution": {"tasks": ood_tasks, "dist": None,
+                                "tier": None},
     }
     for name, dist in eval_fault_scenarios(onset, horizon).items():
         scenarios[name] = {"tasks": id_tasks, "dist": dist, "tier": None}
-    scenarios.update(eval_scenarios(id_tasks, ood_tasks, onset, horizon))
     return scenarios
-
-
-def scenario_setup(name, onset, horizon):
-    """One ablation scenario as a training task: (fault schedule, mismatch).
-
-    The schedule is the scenario's exactly ("rotate" reactors kept), [] for a
-    tier-3 case, whose plant-model mismatch (an EVAL_MISMATCH spec) goes into
-    every task instead. The two undisturbed pools are not single scenarios.
-
-    Raises:
-        ValueError: On a pool or an unknown name.
-    """
-    if name.startswith("mismatch_") and name[9:] in EVAL_MISMATCH:
-        return [], dict(EVAL_MISMATCH[name[9:]])
-    grid = eval_fault_scenarios(onset, horizon)
-    if name in grid:
-        return grid[name], None
-    tiers = eval_tier_scenarios(onset, horizon)
-    if name in tiers:
-        return tiers[name][1], None
-    raise ValueError(f"{name!r} is not a single fault or mismatch scenario "
-                     f"of the ablation")
-
-
-def ablation_scenario_names():
-    """The names ``ablation_scenarios`` returns, without building them."""
-    return (["in_distribution"]
-            + [f"{label}_{p}" for label in EVAL_DISTURBANCES
-               for p in FAULT_PATTERNS]
-            + ["out_of_distribution"]
-            + [f"{label}_extreme" for label in EVAL_DISTURBANCES]
-            + [f"combo_{name}" for name in EVAL_COMBINATIONS]
-            + [f"mismatch_{name}" for name in EVAL_MISMATCH])
 
 
 def scenario_groups(scenarios):

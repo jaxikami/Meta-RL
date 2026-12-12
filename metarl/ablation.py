@@ -40,30 +40,6 @@ Components (all on in ``full``, which is ``ARMS["meta"]``):
                 toward saferl, the actor warm-up, the adaptation gate (saferl is
                 its base) and no-regression selection.
 
-The headroom test (``ORACLE_CONFIGS``, outside both designs):
-    oracle      ``full`` with the plant's true task descriptor as z (no
-                inference): what perfect inference is worth to meta's design.
-    oracle_free The true task, no adaptation gate and no anchor after a
-                fault: an upper bound on what knowing the task is worth.
-    Read them against each seed's saferl: ``--baseline saferl``.
-
-The per-task headroom test (``SPECIALIST_CONFIGS``): ``spec_<scenario>`` is
-    saferl's network (no z), warm-started from the seed's saferl with no
-    anchor, trained on that one evaluation scenario only (every episode runs
-    its fault schedule or its mismatch, on fresh prior tasks) and selected on
-    held-out tasks under it, without no-regression. It knows its task
-    perfectly, from t = 0, so it bounds what any task information could be
-    worth there: if it does not beat saferl, no design of z can. Evaluated
-    on its own scenario only; read with ``--baseline saferl``.
-
-    ``--cross-eval`` then splits its gain: every specialist is re-evaluated
-    from its checkpoint on ``CROSS_SCENARIOS`` (the undisturbed pool and every
-    specialist's scenario) into its record's ``cross_eval``, and a matrix of
-    paired gains over saferl is printed. A specialist that gains as much
-    everywhere is a better policy, not a better-informed one: only its lead
-    over the other specialists on its own scenario is what knowing the task
-    is worth, the most z could add.
-
 What the switches cannot separate:
     The adaptation gate is on exactly when z, the warm start and the
     multi-task distribution all are (``arm_gated``), so it has no switch of
@@ -91,10 +67,9 @@ Protocol:
     PPO study does; saferl keeps the study's protocol either way.
 
     Every variant and the seed's saferl are evaluated on ``evaluate``'s
-    undisturbed pools, fault grid and tiers T1-T3 (the first
-    ``--eval-episodes`` tasks of its pools, every scenario of a task branched
-    from one undisturbed prefix), so within a seed every result is paired per
-    task. A record missing a scenario is re-evaluated from its checkpoint.
+    undisturbed pools and fault grid (the first ``--eval-episodes`` tasks of
+    its pools, every scenario of a task branched from one undisturbed
+    prefix), so within a seed every result is paired per task.
     The figures read the violation burden B and the net production Pi
     (``metarl.training.metrics``; docs/evaluation_metrics.md); the CSV also
     keeps violation events and each depth constraint's worst exceedance (% of
@@ -138,8 +113,6 @@ Usage (from the repository root):
     python -m metarl.ablation --workers 2              # two runs at a time
     python -m metarl.ablation --dry-run                # list the runs only
     python -m metarl.ablation --summarize-only         # re-aggregate, re-plot
-    python -m metarl.ablation --configs full oracle oracle_free --baseline saferl
-    python -m metarl.ablation --configs spec_leak_step --baseline saferl
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -163,9 +136,9 @@ import numpy as np
 from metarl.training.config import (SEED, LOG_DIR, EVAL_EPISODES,
                                     CONSTRAINT_NAMES, DEPTH_CONSTRAINTS,
                                     META_ACTOR_WARMUP_ITERS)
-from metarl.training.arms import (ARMS, ARM_MODULES, ArmSpec, get_arm,
-                                  arm_paths, _build_agent,
-                                  _load_preferring_best, install_shared_shield)
+from metarl.training.arms import (ARMS, ArmSpec, get_arm, arm_paths,
+                                  _build_agent, _load_preferring_best,
+                                  install_shared_shield)
 from metarl.training.logs import _json_default
 from metarl.training.metrics import _paired_delta, _verdict_sign
 from metarl.ablation_plots import CURVE_KEYS, plot_curves, plot_final
@@ -198,14 +171,6 @@ class AblationConfig:
         mask: Structural stage mask (``action_mask``).
         apn: Hard inventory shield (``apn``).
         warmstart: Warm start from saferl (``warm_start``).
-        oracle: The headroom test, outside the factorial: z is the plant's
-            true task descriptor (``oracle_task``) instead of the inferred
-            latent; every component stays on.
-        free: With ``oracle``, the upper bound: no adaptation gate and no
-            anchor after a fault, so the true task can move the policy
-            anywhere a fault acts (the anchor still holds it before one).
-        scenario: The per-task headroom test: a context-free specialist
-            trained on this one evaluation scenario (``SPECIALIST_CONFIGS``).
     """
     z: bool = True
     multitask: bool = True
@@ -213,9 +178,6 @@ class AblationConfig:
     mask: bool = True
     apn: bool = True
     warmstart: bool = True
-    oracle: bool = False
-    free: bool = False
-    scenario: "str | None" = None
 
     @property
     def removed(self):
@@ -225,10 +187,6 @@ class AblationConfig:
     @property
     def name(self):
         """Identifier used on the command line and in output paths."""
-        if self.scenario:
-            return f"spec_{self.scenario}"
-        if self.oracle:
-            return "oracle_free" if self.free else "oracle"
         if not self.removed:
             return "full"
         if len(self.removed) == len(COMPONENTS):
@@ -238,11 +196,6 @@ class AblationConfig:
     @property
     def label(self):
         """Human-readable name for tables and plots."""
-        if self.scenario:
-            return f"Specialist on {self.scenario}"
-        if self.oracle:
-            return ("Oracle task, ungated, no post-fault anchor" if self.free
-                    else "Oracle task (true task as z)")
         if not self.removed:
             return "Full"
         if len(self.removed) == len(COMPONENTS):
@@ -257,17 +210,6 @@ class AblationConfig:
     def spec(self):
         """The variant's ``ArmSpec``: ``ARMS["meta"]`` less the removed parts."""
         meta = ARMS["meta"]
-        if self.scenario:
-            # Meta's layers without z, on one scenario: the anchor and the
-            # gate would only hold it to saferl, which is the comparison.
-            return ArmSpec(
-                self.arm, self.arm.upper(), multitask=True,
-                use_context=False, lagrangian=meta.lagrangian,
-                action_mask=meta.action_mask, apn=meta.apn,
-                apn_soft=meta.apn_soft, warm_start=meta.warm_start,
-                anchor_weight=0.0, anchor_fault_frac=0.0,
-                scenario=self.scenario,
-                blurb=f"per-task headroom: {self.label}")
         return ArmSpec(
             self.arm, self.arm.upper(),
             multitask=meta.multitask and self.multitask,
@@ -277,9 +219,6 @@ class AblationConfig:
             apn=meta.apn and self.apn,
             apn_soft=meta.apn_soft and self.apn,
             warm_start=meta.warm_start if self.warmstart else None,
-            oracle_task=self.oracle,
-            gated=False if self.free else None,
-            anchor_fault_frac=0.0 if self.free else None,
             anchor_weight=meta.anchor_weight, noregress=meta.noregress,
             blurb=f"ablation of meta: {self.label}")
 
@@ -292,41 +231,17 @@ ALL_CONFIGS = {
         key=lambda c: (len(c.removed), [COMPONENTS.index(r) for r in c.removed]))
 }
 LOO_CONFIGS = ["full"] + [f"no_{c}" for c in COMPONENTS]
-# The headroom test: how much knowing the task is worth to meta's design
-# (oracle) and to a policy free to use it (oracle_free). Read against the
-# seed's saferl with ``--baseline saferl``. Not part of either design.
-ORACLE_CONFIGS = ["oracle", "oracle_free"]
-for _name, _free in zip(ORACLE_CONFIGS, (False, True)):
-    ALL_CONFIGS[_name] = AblationConfig(oracle=True, free=_free)
-# The per-task headroom test, one specialist per scenario. One per tier, and
-# where z should matter most: a visible fault (leak), a consequence-only one
-# (storage), and the cases meta lost to saferl in fair2 (feed_curve,
-# drain_head).
-SPECIALIST_SCENARIOS = ("leak_step", "storage_capacity_step",
-                        "feed_gain_extreme", "combo_staggered_bio",
-                        "mismatch_feed_curve", "mismatch_drain_head")
-SPECIALIST_CONFIGS = [f"spec_{sc}" for sc in SPECIALIST_SCENARIOS]
-# The cross-evaluation's columns: undisturbed, then every specialist's own.
-CROSS_SCENARIOS = ("in_distribution",) + SPECIALIST_SCENARIOS
-for _sc in SPECIALIST_SCENARIOS:
-    _cfg = AblationConfig(scenario=_sc)
-    ALL_CONFIGS[_cfg.name] = _cfg
 
 # Registered at import, here and in every held-out worker (which re-runs this
 # module on spawn), so ``get_arm`` and ``ARMS`` resolve every variant.
 for _cfg in ALL_CONFIGS.values():
     ARMS.setdefault(_cfg.arm, _cfg.spec())
-# Rollout workers import it too, whatever started this process (``-m`` re-runs
-# it in a spawned worker, ``-c`` or an import does not).
-if "metarl.ablation" not in ARM_MODULES:
-    ARM_MODULES.append("metarl.ablation")
 
 
 def factorial_configs(components):
     """Every config whose removed components all lie in ``components``."""
     keep = set(components)
-    return [n for n, c in ALL_CONFIGS.items()
-            if not (c.oracle or c.scenario) and set(c.removed) <= keep]
+    return [n for n, c in ALL_CONFIGS.items() if set(c.removed) <= keep]
 
 
 def config_label(name):
@@ -334,15 +249,6 @@ def config_label(name):
     if name == REFERENCE:
         return "saferl (reference)"
     return ALL_CONFIGS[name].label
-
-
-def _scenarios_of(name):
-    """The scenarios a config is evaluated on: a specialist's own only."""
-    from metarl.training.evaluate import ablation_scenario_names
-    cfg = ALL_CONFIGS.get(name)
-    if cfg is not None and cfg.scenario:
-        return [cfg.scenario]
-    return ablation_scenario_names()
 
 
 def _spec_of(name):
@@ -411,20 +317,18 @@ def _compact(res):
     return out
 
 
-def evaluate_run(spec, n_episodes, names=None):
+def evaluate_run(spec, n_episodes):
     """Evaluate one trained arm on every scenario ``evaluate`` runs.
 
     Args:
         spec: The arm's ``ArmSpec``; its checkpoint is read from POLICY_DIR.
         n_episodes: Tasks per scenario (the first of evaluate's pools).
-        names: Only these scenarios; default every one (a specialist's own).
 
     Returns:
         Dict scenario name -> compact results.
     """
     from metarl.training.tasks import seed_everything, make_arm_env
     from metarl.training.evaluate import (eval_task_pools, ablation_scenarios,
-                                          ablation_scenario_names,
                                           scenario_groups, _scenario_rows,
                                           _aggregate_rows, _z_label)
     seed_everything(SEED)
@@ -440,11 +344,6 @@ def evaluate_run(spec, n_episodes, names=None):
         print(f"[shield] {spec.name} runs the KineticNet of {shared}")
     scenarios = ablation_scenarios(*eval_task_pools(n_episodes),
                                    env.max_steps // 2, env.max_steps)
-    assert list(scenarios) == ablation_scenario_names(),         "ablation_scenario_names() is out of step with ablation_scenarios()"
-    if names is None and spec.scenario:
-        names = [spec.scenario]
-    if names is not None:
-        scenarios = {n: scenarios[n] for n in names}
     print(f"[eval] {spec.name}: {len(scenarios)} scenarios ...", flush=True)
     # In EVAL_WORKERS processes, as evaluate() runs (in-process if the pool
     # fails): in-process, 100 tasks took 1.1 h on the desktop (1.7 h for
@@ -466,42 +365,10 @@ def _new_record(name, spec, budget):
             "seed": SEED,
             "arm": spec.name,
             "arm_summary": spec.summary(),
-            "components": ({c: getattr(cfg, c)
-                            for c in COMPONENTS + ("oracle", "free",
-                                                   "scenario")}
+            "components": ({c: getattr(cfg, c) for c in COMPONENTS}
                            if cfg is not None else None),
             "settings": {"budget": None if name == REFERENCE else budget,
                          "device": str(device)}}
-
-
-def _cross_run(name, eval_episodes):
-    """Evaluate a trained specialist on CROSS_SCENARIOS into its record."""
-    spec = _spec_of(name)
-    path = _record_path(LOG_DIR, name)
-    record = _read_json(path)
-    t0 = time.time()
-    record["cross_eval"] = evaluate_run(spec, eval_episodes,
-                                        list(CROSS_SCENARIOS))
-    record["settings"]["cross_eval_episodes"] = int(eval_episodes)
-    record["settings"]["cross_eval_hours"] = (time.time() - t0) / 3600.0
-    _write_json(path, record)
-    print(f"[{name} seed {SEED}] cross-evaluated:")
-    for sc, e in record["cross_eval"].items():
-        print(f"  {sc:<26}{e['burden']:>8.2f} B  {e['score']:>11.3e} Pi")
-
-
-def _cross_status(tag, name, seed, eval_episodes):
-    """What a specialist's cross-evaluation needs: "cross", "done" or "missing"."""
-    path = _record_path(_seed_log_dir(tag, seed), name)
-    if not os.path.exists(path):
-        return "missing"
-    rec = _read_json(path)
-    if "eval" not in rec:
-        return "missing"
-    if (rec["settings"].get("cross_eval_episodes") != eval_episodes
-            or set(CROSS_SCENARIOS) - set(rec.get("cross_eval", {}))):
-        return "cross"
-    return "done"
 
 
 def _run(name, eval_episodes, budget, eval_only):
@@ -586,10 +453,7 @@ def _status(tag, name, seed, settings, force):
               f"{rec['settings'].get('budget')}, not {settings['budget']}; "
               f"kept (--force retrains it)")
     if ("eval" not in rec
-            or rec["settings"].get("eval_episodes") != settings["eval_episodes"]
-            or set(_scenarios_of(name)) - set(rec["eval"])):
-        # Re-evaluated from its checkpoint: a record from before the tiers
-        # joined the ablation's scenarios lacks them.
+            or rec["settings"].get("eval_episodes") != settings["eval_episodes"]):
         return "eval"
     return "done"
 
@@ -613,8 +477,6 @@ def _launch(job, settings):
         cmd += ["--budget", str(settings["budget"])]
     if action == "eval":
         cmd.append("--_eval-only")
-    if action == "cross":
-        cmd.append("--_cross")
     if workers <= 1:
         return subprocess.run(cmd, env=env).returncode
     log_dir = _seed_log_dir(tag, seed)
@@ -737,10 +599,7 @@ def _aggregate(vals):
 
 
 def _paired_vs_full(runs, full_by_seed, scenario):
-    """Per-seed paired deltas of a config against the baseline on one scenario.
-
-    The baseline is full unless ``summary_rows`` is given another; the
-    fields keep their ``_vs_full`` names either way.
+    """Per-seed paired deltas of a config against full on one scenario.
 
     Returns:
         Dict: per PAIRED_AXES axis, the mean (over seeds) delta variant - full
@@ -773,10 +632,9 @@ def _paired_vs_full(runs, full_by_seed, scenario):
             **counts}
 
 
-def summary_rows(results, baseline="full"):
-    """One row per (config, scenario): means, stds and deltas against the
-    baseline config (full, or saferl for the headroom test)."""
-    full_by_seed = {r["seed"]: r for r in results.get(baseline, [])}
+def summary_rows(results):
+    """One row per (config, scenario): means, stds and deltas against full."""
+    full_by_seed = {r["seed"]: r for r in results.get("full", [])}
     rows = []
     for name, runs in results.items():
         for sc in runs[0]["eval"]:
@@ -792,13 +650,13 @@ def summary_rows(results, baseline="full"):
             for key, field in TRAIN_METRICS:
                 row[f"{key}_mean"], row[f"{key}_std"] = _aggregate(
                     [r["train"].get(field) for r in runs])
-            if name == baseline:
+            if name == "full":
                 row.update(paired_seeds=0,
                            **{_delta_key(axis): None for axis in PAIRED_AXES})
             else:
                 row.update(_paired_vs_full(runs, full_by_seed, sc))
             rows.append(row)
-    full = {r["scenario"]: r for r in rows if r["config"] == baseline}
+    full = {r["scenario"]: r for r in rows if r["config"] == "full"}
     for row in rows:
         ref = full.get(row["scenario"])
         row["eth_vs_full_pct"] = (
@@ -826,155 +684,17 @@ def _fmt_seeds(row, axis):
     return f"{row[f'seeds_{axis}_worse']}/{row[f'seeds_{axis}_better']}/{n}"
 
 
-def scenario_tier(name):
-    """The group a scenario reports in: "ID", "grid" or a tier (T1-T3)."""
-    if name == "in_distribution":
-        return "ID"
-    if name == "out_of_distribution" or name.endswith("_extreme"):
-        return "T1"
-    if name.startswith("combo_"):
-        return "T2"
-    if name.startswith("mismatch_"):
-        return "T3"
-    return "grid"
-
-
-def _print_tier_means(rows, baseline):
-    """Each config's paired Pi and burden deltas, averaged within a group."""
-    groups = ("ID", "grid", "T1", "T2", "T3")
-    print(f"  mean over each group's scenarios of the paired delta vs "
-          f"{config_label(baseline)} (dPi % / dB; seeds better-worse summed "
-          f"over scenarios)")
-    print(f"  {'Config':<44}" + "".join(f"{g:>26}" for g in groups))
-    for name in dict.fromkeys(r["config"] for r in rows):
-        if name == baseline:
-            continue
-        cells = []
-        for g in groups:
-            sel = [r for r in rows if r["config"] == name
-                   and scenario_tier(r["scenario"]) == g
-                   and r.get("d_score_vs_full_pct") is not None]
-            if not sel:
-                cells.append(f"{'-':>26}")
-                continue
-            d_pi = np.mean([r["d_score_vs_full_pct"] for r in sel])
-            d_b = np.mean([r["d_burden_vs_full"] for r in sel
-                           if r.get("d_burden_vs_full") is not None] or [0.0])
-            better = sum(r.get("seeds_score_better", 0) for r in sel)
-            worse = sum(r.get("seeds_score_worse", 0) for r in sel)
-            cells.append(f"{f'{d_pi:+.2f}% {d_b:+.2f} {better}-{worse}':>26}")
-        print(f"  {config_label(name):<44}" + "".join(cells))
-
-
-def cross_summary(tag):
-    """The specialists' paired Pi gain over saferl on every CROSS_SCENARIOS.
-
-    Rows are specialists, columns scenarios; a cell is the mean over seeds of
-    the paired dPi (% of saferl's on-spec ethanol) and the seeds significantly
-    better-worse. The last table splits each specialist's gain on its own
-    scenario into what any specialist gains there (the best other row: a
-    better policy) and the rest (knowing the task). Writes
-    ``results/log/<tag>/cross_vs_saferl.csv``.
-    """
+def summarize(tag):
+    """Aggregate every evaluated run under the tag; write the table and plots."""
     results = load_results(tag)
-    ref = {r["seed"]: r for r in results.get(REFERENCE, [])}
-    names = [n for n in SPECIALIST_CONFIGS
-             if any("cross_eval" in r for r in results.get(n, []))]
-    if not ref or not names:
-        print(f"No cross-evaluated specialists (or no {REFERENCE}) under "
-              f"tag {tag}.")
-        return
-    cells = {}
-    for n in names:
-        runs = [dict(r, eval=r["cross_eval"]) for r in results[n]
-                if "cross_eval" in r]
-        for sc in CROSS_SCENARIOS:
-            cells[n, sc] = _paired_vs_full(runs, ref, sc)
-    rows = [{"config": n, "scenario": sc,
-             "d_pi_pct": c[_delta_key("score")],
-             "d_burden": c[_delta_key("burden")],
-             "seeds_better": c["seeds_score_better"],
-             "seeds_worse": c["seeds_score_worse"],
-             "paired_seeds": c["paired_seeds"]}
-            for (n, sc), c in cells.items()]
-    log_dir = os.path.join("results", "log", tag)
-    csv_path = os.path.join(log_dir, "cross_vs_saferl.csv")
-    with open(csv_path, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-
-    def cell(n, sc):
-        c = cells[n, sc]
-        d = c[_delta_key("score")]
-        if d is None:
-            return "-"
-        return (f"{d:+.1f}% {c['seeds_score_better']}-"
-                f"{c['seeds_score_worse']}")
-
-    short = {sc: (sc.replace("in_distribution", "undisturbed")
-                  .replace("mismatch_", "mm_").replace("_capacity", "")
-                  .replace("combo_staggered_", "combo_")
-                  .replace("_extreme", "_x"))[:15]
-             for sc in CROSS_SCENARIOS}
-    W = 30 + 17 * len(CROSS_SCENARIOS)
-    print(f"\n{'=' * W}\n  CROSS-EVALUATION: each specialist's paired dPi "
-          f"vs {REFERENCE} (% of its on-spec ethanol; seeds better-worse)\n"
-          f"{'=' * W}")
-    print(f"  {'specialist':<28}"
-          + "".join(f"{short[sc]:>17}" for sc in CROSS_SCENARIOS))
-    for n in names:
-        sc_own = ALL_CONFIGS[n].scenario
-        print(f"  {sc_own:<28}" + "".join(
-            f"{('[' + cell(n, sc) + ']') if sc == sc_own else cell(n, sc):>17}"
-            for sc in CROSS_SCENARIOS))
-    print("  [own scenario]")
-    print(f"\n  {'scenario':<28}{'own specialist':>16}{'best other':>14}"
-          f"{'from the task':>15}{'undisturbed':>13}")
-    for n in names:
-        sc = ALL_CONFIGS[n].scenario
-        own = cells[n, sc][_delta_key("score")]
-        others = [(cells[m, sc][_delta_key("score")], m) for m in names
-                  if m != n and cells[m, sc][_delta_key("score")] is not None]
-        best = max(others) if others else (None, None)
-        undist = cells[n, "in_distribution"][_delta_key("score")]
-        task = (own - best[0]) if own is not None and best[0] is not None \
-            else None
-        fmt = lambda v: "-" if v is None else f"{v:+.1f}%"  # noqa: E731
-        print(f"  {sc:<28}{fmt(own):>16}{fmt(best[0]):>14}{fmt(task):>15}"
-              f"{fmt(undist):>13}"
-              + (f"   (best other: {ALL_CONFIGS[best[1]].scenario})"
-                 if best[1] else ""))
-    print(f"{'=' * W}\n  'from the task' = own specialist - best other "
-          f"specialist on that scenario: what knowing the task adds beyond "
-          f"a better policy, the most z could gain there.\nwrote {csv_path}")
-
-
-def summarize(tag, baseline="full"):
-    """Aggregate every evaluated run under the tag; write the table and plots.
-
-    With another ``baseline`` than full (saferl, for the headroom test), the
-    deltas are against it and go to ``summary_vs_<baseline>.csv``, with a
-    per-tier table and no plots.
-    """
-    results = load_results(tag)
-    if baseline == "full":
-        # A specialist has one scenario and no full counterpart to plot.
-        results = {n: r for n, r in results.items()
-                   if not (n in ALL_CONFIGS and ALL_CONFIGS[n].scenario)}
     if not results:
         print(f"No evaluated runs under "
               f"{os.path.join('results', 'log', tag, 'seed*')}.")
         return
-    if baseline not in results:
-        print(f"No evaluated {baseline} runs under tag {tag}: nothing to "
-              f"compare against.")
-        return
-    rows = summary_rows(results, baseline)
+    rows = summary_rows(results)
     log_dir = os.path.join("results", "log", tag)
     plot_dir = os.path.join("results", "plot", tag)
     os.makedirs(log_dir, exist_ok=True)
-    ref = config_label(baseline)
     fields = (["config", "label", "scenario", "seeds", "eth_vs_full_pct",
                "paired_seeds"]
               + [f for axis in PAIRED_AXES
@@ -984,8 +704,7 @@ def summarize(tag, baseline="full"):
                  + tuple(f"{c}_peak_pct" for c in DEPTH_NAMES)
                  + tuple(k for k, _ in TRAIN_METRICS)
                  for stat in ("mean", "std")])
-    csv_path = os.path.join(log_dir, "summary.csv" if baseline == "full"
-                            else f"summary_vs_{baseline}.csv")
+    csv_path = os.path.join(log_dir, "summary.csv")
     with open(csv_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
@@ -993,12 +712,12 @@ def summarize(tag, baseline="full"):
 
     W = 146
     print(f"\n{'=' * W}\n  ABLATION SUMMARY: mean +- std over seeds; deltas "
-          f"vs {ref} are paired per task within a seed (seeds worse/better/"
+          f"vs Full are paired per task within a seed (seeds worse/better/"
           f"paired, by the evaluation's SIG rule)\n{'=' * W}")
     for sc in dict.fromkeys(r["scenario"] for r in rows):
         print(f"\n  {sc}")
         print(f"  {'Config':<34}{'Seeds':>5}{'Burden B':>16}{'Viol eps %':>14}"
-              f"{'On-spec eth (kg)':>24}{'vs ref':>9}{'Pi (kg)':>24}"
+              f"{'On-spec eth (kg)':>24}{'vs Full':>9}{'Pi (kg)':>24}"
               f"{'dB':>9}{'w/b/n':>8}{'dPi %':>9}{'w/b/n':>8}{'Iters':>12}")
         for row in (r for r in rows if r["scenario"] == sc):
             d_b, d_s = row["d_burden_vs_full"], row["d_score_vs_full_pct"]
@@ -1015,10 +734,6 @@ def summarize(tag, baseline="full"):
                   f"{_fmt_seeds(row, 'score'):>8}"
                   f"{_fmt(row['train_iterations_mean'], row['train_iterations_std'], '.0f'):>12}")
     print(f"{'=' * W}\n")
-    _print_tier_means(rows, baseline)
-    if baseline != "full":
-        print(f"wrote {csv_path}")
-        return
 
     plot_curves(_load_curves(results),
                 os.path.join(plot_dir, "ablation_curves.png"), config_label)
@@ -1066,19 +781,8 @@ def _parse_args(argv):
                         help="list what would run, then stop")
     parser.add_argument("--summarize-only", action="store_true",
                         help="skip training; aggregate existing runs and re-plot")
-    parser.add_argument("--baseline", default="full",
-                        choices=["full", REFERENCE],
-                        help="the config every delta is paired against; "
-                             f"{REFERENCE} reads the oracle headroom test")
-    parser.add_argument("--cross-eval", action="store_true",
-                        help="re-evaluate every trained specialist on the "
-                             "undisturbed pool and every specialist's "
-                             "scenario, then print the gain matrix")
-    parser.add_argument("--_status", help=argparse.SUPPRESS)
     parser.add_argument("--_run", help=argparse.SUPPRESS)
     parser.add_argument("--_eval-only", action="store_true",
-                        help=argparse.SUPPRESS)
-    parser.add_argument("--_cross", action="store_true",
                         help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.budget is not None and args.budget <= META_ACTOR_WARMUP_ITERS:
@@ -1092,28 +796,7 @@ def main(argv=None):
     """Run the requested ablation runs, then summarize everything on disk."""
     args = _parse_args(argv)
     if args._run:
-        if args._cross:
-            _cross_run(args._run, args.eval_episodes)
-        else:
-            _run(args._run, args.eval_episodes, args.budget, args._eval_only)
-        return 0
-    if args.cross_eval:
-        settings = {"tag": args.tag, "eval_episodes": args.eval_episodes,
-                    "budget": None, "workers": max(1, args.workers)}
-        status = {(n, s): _cross_status(args.tag, n, s, args.eval_episodes)
-                  for n in SPECIALIST_CONFIGS for s in args.seeds}
-        for (n, s), v in status.items():
-            print(f"    {v:<8}{n} seed {s}")
-        todo = [(n, s, "cross") for (n, s), v in status.items()
-                if v == "cross"]
-        if todo and not (args.dry_run or args.summarize_only):
-            run_jobs(todo, settings)
-        cross_summary(args.tag)
-        return 0
-    if args._status:
-        # What one (config, seed) still needs, for the cluster's array jobs.
-        settings = {"eval_episodes": args.eval_episodes, "budget": args.budget}
-        print(_status(args.tag, args._status, args.seeds[0], settings, False))
+        _run(args._run, args.eval_episodes, args.budget, args._eval_only)
         return 0
     if not args.summarize_only:
         names = args.configs or (LOO_CONFIGS if args.design == "loo"
@@ -1152,7 +835,7 @@ def main(argv=None):
                 continue
             jobs.append((n, s, v))
         run_jobs(jobs, settings)
-    summarize(args.tag, args.baseline)
+    summarize(args.tag)
     return 0
 
 

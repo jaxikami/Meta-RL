@@ -38,8 +38,9 @@ from metarl.env.layout import STATE_DIM, ACTION_DIM
 from metarl.env.faults import (ADDITIVE_DISTURBANCES, DISTURBANCE_ALIASES,
                                DISTURBANCE_KIND_INDEX,
                                parse_active_disturbances)
-from metarl.env.mismatch import (calculate_rates_mismatch, flow_mismatch,
-                                 integrate_rk4_mismatch, mismatch_matrix)
+from metarl.env.mismatch import (FLOW_TERMS, calculate_rates_mismatch,
+                                 flow_mismatch, integrate_rk4_mismatch,
+                                 mismatch_matrix)
 from metarl.env.plant import HEAT_LOAD_SCALE, FermentationPlant
 from metarl.env.safe import FermentationEnv
 
@@ -57,18 +58,20 @@ N_ALARMS = len(ALARM_IDS)
 # plant, so ``fault_label`` reports them only from then on.
 CONSEQUENCE_ONLY_FAULTS = {"storage_capacity": (3,), "cooling_capacity": (9,)}
 
-# A mismatched plant (``task["mismatch"]``) is off-model from its first step,
-# so ``fault_label`` reports it from t = 0 as the fault kind it most resembles
+# A mismatched plant (``task["mismatch"]``) is off-model from its first step.
+# ``fault_label`` reports one from t = 0, as the fault kind it most resembles
 # (the gate's target, and the fault classifier's, which has no mismatch class:
-# a class of its own would change the networks' shapes).
-MISMATCH_LABEL_KIND = {
-    "r1": "disturb_kinetics_decay", "r2": "disturb_kinetics_decay",
-    "r3": "disturb_kinetics_decay", "r4": "disturb_kinetics_decay",
-    "qG": "disturb_kinetics_decay", "qX": "disturb_kinetics_decay",
-    "qF": "toxin_spike", "qHMF": "toxin_spike", "qACT": "toxin_spike",
-    "death": "cell_viability", "feed_curve": "feed_gain",
-    "drain_head": "downstream_rate",
-}
+# a class of its own would change the networks' shapes), only for a flow term
+# at least this far from its nominal value. Labelling every training mismatch
+# (fair3/fair4, Dec 2026) taught the gate to open on plants that look nominal:
+# 0.3-0.4 open on the undisturbed held-out tasks against 0.01-0.08 before,
+# and meta's actor then acted there. The rate terms are not labelled: saferl
+# lost nothing on tier 3's rate mismatches (fair4 Pi 6.9-7.2e7 against 6.6e7
+# undisturbed), and only the flow ones hurt it (feed_curve 4.6e7, drain_head
+# -3.0e8). feed_curve 0.85 delivers 1.27x the command at u = 0.2; drain_head
+# 0.25 drains 1.19x the modelled flow from a full vessel.
+MISMATCH_LABEL = {"feed_curve": ("feed_gain", 0.15),
+                  "drain_head": ("downstream_rate", 0.25)}
 
 
 class MetaPlantMixin:
@@ -305,22 +308,19 @@ class MetaPlantMixin:
 
         A ``CONSEQUENCE_ONLY_FAULTS`` kind counts from the first alarm of one
         of its constraints after it acted; any other kind from its onset. A
-        mismatched plant reads as ``MISMATCH_LABEL_KIND`` of its first
-        off-model term whenever no fault is evident.
+        plant with a flow term clearly off-model (``MISMATCH_LABEL``) reads
+        as that term's fault kind whenever no fault is evident.
         """
         kind = self.fault_kind() if self._fault_evident else 0
         return kind or getattr(self, "_mismatch_code", 0)
 
     @staticmethod
     def _mismatch_label(spec):
-        """The fault code a mismatch spec reads as (0: none off-model)."""
-        if not spec:
-            return 0
-        nominal = {**{t: 1.0 for t in MISMATCH_LABEL_KIND},
-                   "feed_curve": 1.0, "drain_head": 0.0}
-        for term in sorted(spec):
-            if term in MISMATCH_LABEL_KIND and float(spec[term]) != nominal[term]:
-                return DISTURBANCE_KIND_INDEX[MISMATCH_LABEL_KIND[term]]
+        """The fault code a mismatch spec reads as (0: none clearly off-model)."""
+        for term, (kind, min_gap) in sorted(MISMATCH_LABEL.items()):
+            if (spec and term in spec
+                    and abs(float(spec[term]) - FLOW_TERMS[term]) >= min_gap):
+                return DISTURBANCE_KIND_INDEX[kind]
         return 0
 
     def alarms(self):

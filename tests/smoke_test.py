@@ -1638,10 +1638,10 @@ def check_training_mismatch():
     from metarl.training.tasks import draw_mismatch
     from metarl.training import train as train_module
     from metarl.training.arms import get_arm
-    from metarl.env.adapter import MISMATCH_LABEL_KIND
+    from metarl.env.adapter import MISMATCH_LABEL
     from metarl.env.mismatch import MISMATCH_TERMS, FLOW_TERMS
     assert set(META_MISMATCH_RANGES) == set(MISMATCH_TERMS) | set(FLOW_TERMS)
-    assert set(MISMATCH_LABEL_KIND) == set(META_MISMATCH_RANGES)
+    assert set(MISMATCH_LABEL) == set(FLOW_TERMS)
     for name, spec in EVAL_MISMATCH.items():
         for term, v in spec.items():
             lo, hi = META_MISMATCH_RANGES[term]
@@ -1652,8 +1652,8 @@ def check_training_mismatch():
     assert abs(len(hit) / len(draws) - META_MISMATCH_PROB) < 0.03
     assert all(len(d) == 1 and META_MISMATCH_RANGES[t][0] <= v
                <= META_MISMATCH_RANGES[t][1] for d in hit for t, v in d.items())
-    # A mismatched plant is labelled off-model from its first step (the
-    # gate's target), a fault's own label taking over once it is evident.
+    # A clearly off-model flow term is labelled from the first step (the
+    # gate's target); a near-nominal one and the rate terms are not.
     env = make_env()
     task = nominal_task()
     env.set_task(task)
@@ -1662,9 +1662,14 @@ def check_training_mismatch():
     env.set_task({**task, "mismatch": {"feed_curve": 0.8}})
     env.reset()
     assert env.fault_label() == DISTURBANCE_KIND_INDEX["feed_gain"]
-    env.set_task({**task, "mismatch": {"feed_curve": 1.0}})
+    for spec in ({"feed_curve": 1.0}, {"feed_curve": 0.9}, {"r2": 0.7},
+                 {"drain_head": 0.2}):
+        env.set_task({**task, "mismatch": spec})
+        env.reset()
+        assert env.fault_label() == 0, spec
+    env.set_task({**task, "mismatch": {"drain_head": 0.5}})
     env.reset()
-    assert env.fault_label() == 0, "a nominal term is no mismatch"
+    assert env.fault_label() == DISTURBANCE_KIND_INDEX["downstream_rate"]
     # Every multi-task arm's collector draws them; the nominal stages do
     # not.
     for arm, want in (("meta", True), ("saferl", False),

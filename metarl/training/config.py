@@ -99,6 +99,16 @@ HELDOUT_Z_MODE = "mean"
 NORMALIZE_REWARDS = True
 REWARD_SCALE = 1.0
 RESET_LAMBDAS_PER_EPISODE = True
+# Cap on every Lagrange multiplier (metarl.env.safe's own lagrange_max is
+# 2.0: a saturated dual prices a violated step at up to 2 per constraint).
+# Faulted episodes saturate the duals, and at 2.0 free actor training on them
+# collapsed: a no-z multi-task arm from fair2's saferl fell from 6.77e7 to
+# 4.80e7 held-out score in 120 iterations (Dec 2026, temp_test/
+# diag_release.py), 6.07e7 with the duals in the critics' privileged state.
+# With that state and a cap of 0.5 it peaked at 6.99e7 (smoothed) with the
+# source's violations (0.59 undisturbed / 1.77 disturbed, against 0.50 /
+# 1.81; 2.12 / 5.40 at 2.0); 0.2 gave 6.95e7 at 1.02 / 1.89.
+LAGRANGE_MAX = float(os.environ.get("PLANT_LAGRANGE_MAX", 0.5))
 
 # ─── The APN (Safe PPO's safety layer, metarl/apn) ───────────────────────────
 # Safe PPO's settings (agents/safe.py): the mapping penalty (MAPPING_COEF)

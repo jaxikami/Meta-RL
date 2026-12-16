@@ -70,6 +70,12 @@ with its leftover modules.
   cautious and never beat stage 1. Training plants of `meta` run one
   off-model term (`META_MISMATCH_RANGES`, short of tier 3's values) because
   task knowledge paid only under a mismatch.
+- Since `fair5` the Lagrange multipliers are capped at `LAGRANGE_MAX = 0.5`
+  (the environment's own cap is 2.0), and the critics' privileged state
+  carries them. Faulted episodes saturate the multipliers, and at 2.0 free
+  actor training on them collapsed (−29% held-out score in 120 iterations);
+  at 0.5, with the multipliers visible, it gained 3% at the source's
+  violation level.
 - `lagrangian=False` on a Safe PPO environment (the ablation's `lagrangian`
   component) is Fermentation-PPO's no-Lagrangian case study: every
   multiplier at zero and frozen, fixed per-violation penalties instead.

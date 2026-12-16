@@ -17,7 +17,7 @@ from metarl.env.adapter import PlantFermentationEnv
 from metarl.training.config import (META_MISMATCH_PROB, META_MISMATCH_RANGES,
                                     HELDOUT_CORNER_TASKS, HELDOUT_CORNER_SEED,
                                     HELDOUT_CORNER_CANDIDATES,
-                                    RESET_LAMBDAS_PER_EPISODE,
+                                    RESET_LAMBDAS_PER_EPISODE, LAGRANGE_MAX,
                                     META_DISTURB_PROB, META_DISTURB_KINDS,
                                     META_PLANTWIDE_FRAC,
                                     META_DISTURB_ONSET_FRAC,
@@ -52,6 +52,7 @@ def make_env(lagrangian=True):
     """
     env = PlantFermentationEnv()
     env.reset_lambdas_per_episode = RESET_LAMBDAS_PER_EPISODE
+    env.lagrange_max = LAGRANGE_MAX
     env.use_lagrangian = lagrangian
     return env
 

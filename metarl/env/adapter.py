@@ -42,7 +42,7 @@ from metarl.env.mismatch import (FLOW_TERMS, calculate_rates_mismatch,
                                  flow_mismatch, integrate_rk4_mismatch,
                                  mismatch_matrix)
 from metarl.env.plant import HEAT_LOAD_SCALE, FermentationPlant
-from metarl.env.safe import FermentationEnv
+from metarl.env.safe import _LAMBDA_ARRAYS, _LAMBDA_SCALARS, FermentationEnv
 
 # Constraint ids attributed to a reactor in ``reactor_violation_events``.
 REACTOR_CONSTRAINTS = (1, 2, 7, 8)
@@ -388,7 +388,18 @@ class MetaPlantMixin:
 
         The observation, then each reactor's lot in progress (mass and mean
         titer, which the observation does not carry), then the elapsed share
-        of the episode. Nothing that acts reads it.
+        of the episode, then the Lagrange multipliers over ``lagrange_max``.
+        Nothing that acts reads it.
+
+        The multipliers price every violation in the reward, rise 0.5 per
+        violated step to their cap and decay with a half-life of ~830 steps,
+        so after a fault a hidden penalty scales the same transition's reward
+        several-fold. Trained freely on faulted episodes with them unseen,
+        the critics misled the actor: a no-z arm from fair2's saferl lost 29%
+        of its held-out score in 120 iterations, and 18% without the plant-
+        model mismatch, but gained 1-6% with fixed penalties instead of the
+        multipliers, and 3.5% on faultless varied tasks (Dec 2026,
+        temp_test/diag_release.py).
 
         Returns:
             Float32 array of shape (PRIVILEGED_STATE_DIM,), finite.
@@ -396,8 +407,16 @@ class MetaPlantMixin:
         s = np.concatenate([self.observe().astype(np.float64),
                             self.lot_mass / PRODUCT_MASS_SCALE,
                             self.lot_mean_titer / TITER_SCALE,
-                            [self.time_step_count / max(1, self.max_steps)]])
+                            [self.time_step_count / max(1, self.max_steps)],
+                            self._duals() / max(self.lagrange_max, 1e-9)])
         return np.nan_to_num(s, nan=0.0, posinf=5.0, neginf=0.0).astype(np.float32)
+
+    def _duals(self):
+        """The Lagrange multipliers: plant-wide, then per reactor by kind."""
+        return np.concatenate(
+            [[float(getattr(self, k)) for k in _LAMBDA_SCALARS]]
+            + [np.asarray(getattr(self, k), dtype=np.float64).ravel()
+               for k in _LAMBDA_ARRAYS])
 
     @property
     def mean_product_titer(self):

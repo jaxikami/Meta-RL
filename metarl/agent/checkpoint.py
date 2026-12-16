@@ -47,14 +47,17 @@ def _net_mismatch(stored, mine, compare_encoder):
     return sorted(k for k in keys if have.get(k) != mine.get(k))
 
 
-def _film_padded(src, dst, where, z_dim):
+def _film_padded(src, dst, where, z_dim, appended=0):
     """Fit a source state dict to ``dst``'s shapes for a warm start.
 
     A FiLM projection WEIGHT reads the conditioning vector, whose first
     ``z_dim`` entries are the latent: those columns come back as zeros, so
     every layer keeps the source's modulation for any z, and the rest (the
-    critics' task descriptor and privileged state) is copied. A FiLM weight of
-    another conditioning width comes back all zeros.
+    critics' task descriptor and privileged state) is copied. A source whose
+    conditioning lacks ``appended`` trailing entries (a critic from before the
+    privileged state carried the Lagrange multipliers) is copied in front of
+    zeros for them, so it conditions as before until they are learned. A FiLM
+    weight of any other width comes back all zeros.
 
     Raises:
         ValueError: On a missing key or any other shape mismatch.
@@ -70,6 +73,10 @@ def _film_padded(src, dst, where, z_dim):
             if film:
                 out[k] = s.clone()
                 out[k][:, :z_dim] = 0.0
+        elif (film and appended > 0 and s.shape[0] == v.shape[0]
+              and s.shape[1] + appended == v.shape[1]):
+            out[k] = torch.zeros_like(v)
+            out[k][:, z_dim:s.shape[1]] = s[:, z_dim:]
         elif film:
             out[k] = torch.zeros_like(v)
         else:
@@ -269,11 +276,15 @@ class CheckpointMixin:
                              f"values in [0, 1], got {anchor_fault_dims}")
         ckpt = self._torch_load_safe(path)
         self._check_net(path, ckpt, "warm-start from")
+        # Privileged channels the source's critics did not read (appended at
+        # the end of their conditioning).
+        grown = max(0, self.critic_privileged_dim
+                    - int(ckpt.get("critic_privileged_dim", 0)))
         for key, module in (("actor", self.actor), ("critic", self.critic),
                             ("critic_target", self.critic_target)):
             module.load_state_dict(_film_padded(
                 ckpt[key], module.state_dict(), f"{path} [{key}]",
-                self._z_dim))
+                self._z_dim, appended=grown if key != "actor" else 0))
         self._restore_alpha_and_ret_rms(ckpt)
         self._restore_kinetic(path, ckpt)
         for key, want, have in self._safety_flag_mismatches(

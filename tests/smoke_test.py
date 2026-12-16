@@ -77,6 +77,7 @@ from metarl.env.config import (N_REACTORS, nominal_task, sample_task,
 from metarl.env.kinetics import integrate_rk4
 from metarl.env.layout import (STATE_DIM, ACTION_DIM,
                                STORAGE_CHANNEL, PRIVILEGED_STATE_DIM,
+                               PRIV_TIME, PRIV_DUALS, N_PRIV_DUALS,
                                PRIV_LOT_MASS, PRIV_LOT_TITER,
                                DEFAULT_MASKED_ACTION, TIME_ACTION_DIMS,
                                stage_mask_np, apply_stage_mask_np,
@@ -618,7 +619,13 @@ def check_privileged_state_and_heat_load():
     assert np.allclose(p[PRIV_LOT_TITER:PRIV_LOT_TITER + N_REACTORS],
                        env.lot_mean_titer / TITER_SCALE)
     assert np.any(env.lot_mass > 0.0), "no lot in progress: test is void"
-    assert np.isclose(p[-1], env.time_step_count / env.max_steps)
+    assert np.isclose(p[PRIV_TIME], env.time_step_count / env.max_steps)
+    assert p.shape[0] - PRIV_DUALS == N_PRIV_DUALS
+    env.heat_load_lambda = env.lagrange_max / 2.0
+    env.product_purity_lambda[1] = env.lagrange_max
+    p = env.privileged_state()
+    assert p[PRIV_DUALS + 2] == 0.5, "heat-load dual (third plant-wide)"
+    assert p[PRIV_DUALS + 3 + 3 * N_REACTORS + 1] == 1.0, "reactor 1's purity dual"
 
     def trace(faults=()):
         _, _, _, ex = _run(PlantFermentationEnv(), _pol_open_loop, faults=faults,
@@ -1234,7 +1241,7 @@ def check_recurrent_encoder():
           "short windows refused; meta-arm update finite)")
 
 
-def _saved_source(d):
+def _saved_source(d, priv_dim=PRIVILEGED_STATE_DIM):
     """A 'trained' saferl-like source checkpoint with nonzero FiLM weights.
 
     Its critics read the task and privileged state like every arm's, so the
@@ -1242,7 +1249,7 @@ def _saved_source(d):
     """
     src = PEARLAgent(STATE_DIM, ACTION_DIM, use_context=False,
                      critic_task_context=True,
-                     critic_privileged_dim=PRIVILEGED_STATE_DIM)
+                     critic_privileged_dim=priv_dim)
     src.observe_obs(np.random.default_rng(0).random((64, STATE_DIM)))
     with torch.no_grad():
         for net in (src.actor, src.critic, src.critic_target):
@@ -1255,6 +1262,39 @@ def _saved_source(d):
     path = os.path.join(d, "src.pth")
     src.save(path)
     return src, path
+
+
+def check_warm_start_without_duals():
+    """A critic from before the duals were privileged warm-starts unchanged.
+
+    Its FiLM weights are copied in front of zeros for the dual channels, so
+    the warm critic gives the source's Q values whatever the duals read.
+    """
+    torch.manual_seed(5)
+    old = PRIVILEGED_STATE_DIM - N_PRIV_DUALS
+    with tempfile.TemporaryDirectory() as d:
+        src, path = _saved_source(d, priv_dim=old)
+        agent = _ctx_agent(adapt_gate=True)
+        agent.warm_start_from(path, anchor_weight=0.0, decay_to_source=True,
+                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.freeze_obs_norm()
+        obs = torch.rand(16, STATE_DIM, device=device)
+        act = torch.rand(16, ACTION_DIM, device=device) * 2 - 1
+        priv = torch.rand(16, PRIVILEGED_STATE_DIM, device=device)
+        ctx = torch.randn(16, TASK_CONTEXT_DIM, device=device)
+        with torch.no_grad():
+            f = agent.actor.single_step_features(obs)
+            q_src = src.critic(f, act, src._critic_cond(
+                torch.zeros(16, src._z_dim, device=device), ctx,
+                priv[:, :old]))
+            for _ in range(3):
+                priv[:, PRIV_DUALS:] = torch.rand(16, N_PRIV_DUALS) * 3
+                cond = agent._critic_cond(
+                    torch.randn(16, agent._z_dim, device=device), ctx, priv)
+                for q, q_ref in zip(agent.critic(f, act, cond), q_src):
+                    assert torch.allclose(q, q_ref, atol=1e-4), \
+                        "a dual-less critic warm-starts differently"
+    print("  warm start from a dual-less critic OK (duals' columns zero)")
 
 
 def check_warm_start_and_gate():
@@ -1655,6 +1695,8 @@ def check_training_mismatch():
     # A clearly off-model flow term is labelled from the first step (the
     # gate's target); a near-nominal one and the rate terms are not.
     env = make_env()
+    from metarl.training.config import LAGRANGE_MAX
+    assert env.lagrange_max == LAGRANGE_MAX, "training envs take the dual cap"
     task = nominal_task()
     env.set_task(task)
     env.reset()
@@ -1759,6 +1801,7 @@ def main():
     check_history_windows()
     check_recurrent_encoder()
     check_warm_start_and_gate()
+    check_warm_start_without_duals()
     check_shield()
     check_selection_logic()
     check_cerl_stages()

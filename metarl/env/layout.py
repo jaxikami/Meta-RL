@@ -35,10 +35,14 @@ STORAGE_CHANNEL = reactor_channel(0, R_STORAGE)
 
 # Width of PlantFermentationEnv.privileged_state(): the observation, then
 # each reactor's lot in progress (mass, mean titer: the observation has no
-# lot channel), then the elapsed share of the episode.
-PRIVILEGED_STATE_DIM = STATE_DIM + 2 * N_REACTORS + 1
+# lot channel), then the elapsed share of the episode, then the Lagrange
+# multipliers (metarl.env.safe: three plant-wide, four per reactor).
+N_PRIV_DUALS = 3 + 4 * N_REACTORS
+PRIVILEGED_STATE_DIM = STATE_DIM + 2 * N_REACTORS + 1 + N_PRIV_DUALS
 PRIV_LOT_MASS = STATE_DIM
 PRIV_LOT_TITER = STATE_DIM + N_REACTORS
+PRIV_TIME = STATE_DIM + 2 * N_REACTORS
+PRIV_DUALS = PRIV_TIME + 1
 
 # Each reactor's stage clock (time multiplier).
 TIME_ACTION_DIMS = tuple(i * ACTION_DIM_PER_REACTOR for i in range(N_REACTORS))

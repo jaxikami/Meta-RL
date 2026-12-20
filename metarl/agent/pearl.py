@@ -155,6 +155,11 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         self.hold_penalty_weight = 0.0
         self.hold_margin = 0.03
         self.hold_gate_target = False
+        # How the actor adapts (training only; ``restrict_actor_to_z`` and
+        # the META_ACTOR_* settings): its update reads the posterior mean,
+        # and the unlabelled transitions weigh this much in its loss.
+        self.actor_z_mean = False
+        self.actor_nominal_weight = 1.0
         self.last_gate = float("nan")
         self._critic_c_dim = (self._z_dim
                               + (TASK_CONTEXT_DIM if self.critic_task_context

@@ -1297,6 +1297,54 @@ def check_warm_start_without_duals():
     print("  warm start from a dual-less critic OK (duals' columns zero)")
 
 
+def check_z_only_actor():
+    """A z-only actor trains its FiLM weights and log-std head, nothing else.
+
+    After an update its mean action still equals the source's at z = 0, and
+    the update reads the posterior mean and down-weights unlabelled steps.
+    """
+    torch.manual_seed(7)
+    env = PlantFermentationEnv(max_steps=60)
+    with tempfile.TemporaryDirectory() as d:
+        src, path = _saved_source(d)
+        agent = _ctx_agent(adapt_gate=True, train_gate_open=True)
+        agent.warm_start_from(path, anchor_weight=0.0, decay_to_source=True,
+                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.freeze_obs_norm()
+        n_free = agent.restrict_actor_to_z()
+        free = {n for n, p in agent.actor.named_parameters() if p.requires_grad}
+        assert free and all(n.startswith("log_std_head.")
+                            or (".films." in n and n.endswith(".weight"))
+                            for n in free), sorted(free)
+        assert n_free == sum(p.numel() for p in agent.actor.parameters()
+                             if p.requires_grad)
+        agent.actor_z_mean = True
+        agent.actor_nominal_weight = 0.25
+        replay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
+                                       priv_dim=PRIVILEGED_STATE_DIM)
+        rng = np.random.default_rng(1)
+        for _ in range(4):
+            collect_rollout(env, agent, replay, 0, sample_task(rng),
+                            disturb=True, rng=rng)
+        before = {n: p.detach().clone()
+                  for n, p in agent.actor.named_parameters()}
+        for _ in range(3):
+            st = agent.update(replay, meta_batch=1, batch_size=16,
+                              context_size=CTX)
+        assert np.isfinite(st["actor_loss"])
+        moved = {n for n, p in agent.actor.named_parameters()
+                 if not torch.equal(before[n], p)}
+        assert moved and moved <= free, sorted(moved - free)
+        obs = torch.rand(16, STATE_DIM, device=device)
+        z0 = torch.zeros(16, agent._z_dim, device=device)
+        with torch.no_grad():
+            f = agent.actor.single_step_features(obs)
+            m, _ = agent.actor(f, z0)
+            m_src, _ = src.actor(src.actor.single_step_features(obs), z0)
+        assert torch.allclose(m, m_src, atol=1e-5), "z-only actor moved at z=0"
+    print(f"  z-only actor OK ({n_free:,} trainable; source action at z = 0)")
+
+
 def check_warm_start_and_gate():
     """Warm start acts as the source for every z; the gate blends base / actor."""
     torch.manual_seed(3)
@@ -1801,6 +1849,7 @@ def main():
     check_history_windows()
     check_recurrent_encoder()
     check_warm_start_and_gate()
+    check_z_only_actor()
     check_warm_start_without_duals()
     check_shield()
     check_selection_logic()

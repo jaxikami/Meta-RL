@@ -521,6 +521,29 @@ META_ANCHOR_DOWN = 0.85
 META_ANCHOR_MIN = 0.5
 META_ANCHOR_MAX = 50.0
 META_EXPLORE_NOISE_BETA = 1.0
+# How a warm-started context arm's actor may adapt. Through fair5 (Dec 2026)
+# the whole trunk trained on the frozen history features, which already carry
+# what the plant's observations reveal about the task. The gradient went into
+# the trunk, i.e., a general change of policy, and the actor's action moved
+# ~1% per prior SD of z (fair/fair2 z test, d|a|/d|z| 8-10e-3), while the
+# per-task specialists' gains were mostly general, too. With
+# META_Z_ONLY_ADAPT the trunk, the mean head and the FiLM biases stay at the
+# source and only the FiLM projection weights (and the log-std head, which
+# a deterministic action never reads) train: the actor equals saferl's at
+# z = 0, and any departure from it is a function of z, as the manuscript
+# states ("adapts only through z").
+META_Z_ONLY_ADAPT = True
+# The actor's update reads the posterior mean, as deployment does. A sample
+# carried a per-dimension noise about equal to the spread of the means
+# across tasks (fair2: post SD 0.42-0.50, spread 0.47-0.77), which by
+# regression dilution about halves the weight the actor puts on z.
+META_ACTOR_Z_MEAN = True
+# Weight of the transitions without a fault label in the actor's loss,
+# against 1 for the labelled ones. The gate keeps saferl acting on an
+# undisturbed plant, so the actor acts at deployment only after a detected
+# fault, while ~70% of the training transitions are unlabelled (30% of the
+# episodes undisturbed, the rest before their onset). 1 weighs all alike.
+META_ACTOR_NOMINAL_WEIGHT = 0.25
 
 # ─── No-regression selection (warm-started arms) ─────────────────────────────
 NO_REGRESS_ETH_REL = 0.04

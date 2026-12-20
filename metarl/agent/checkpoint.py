@@ -240,6 +240,28 @@ class CheckpointMixin:
         self._mark_rollout_stale()
         self.clear_z()
 
+    def restrict_actor_to_z(self):
+        """Train only the actor's FiLM projection weights and log-std head.
+
+        The trunk, the mean head and the FiLM biases keep their loaded
+        values, so the mean action equals the source's at z = 0 and departs
+        from it only through z. Frozen parameters get no gradient, so AdamW
+        and the decay toward the source leave them be.
+
+        Returns:
+            The number of parameters that still train.
+        """
+        trainable = 0
+        for name, p in self.actor.named_parameters():
+            parts = name.split(".")
+            if parts[0] == "history":
+                continue                      # frozen by the warm start
+            keep = (parts[0] == "log_std_head"
+                    or ("films" in parts and parts[-1] == "weight"))
+            p.requires_grad_(keep)
+            trainable += p.numel() if keep else 0
+        return trainable
+
     def warm_start_from(self, path, anchor_weight=0.0, anchor_fault_frac=1.0,
                         decay_to_source=False, anchor_fault_dims=None):
         """Start from another agent's trained policy and critics.

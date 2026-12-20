@@ -489,13 +489,21 @@ class LearningMixin:
     def _actor_step(self, b, gate_act, stalled, stall_any):
         """Step the actor (z detached: it does not shape inference), then alpha.
 
+        The actor reads the posterior mean under ``actor_z_mean`` (as it does
+        when deployed), else the sampled z. Transitions without a fault label
+        weigh ``actor_nominal_weight`` against 1 for the labelled ones.
+
         Returns:
             Dict of the actor-side losses and the anchor's gaps.
         """
         terms = self._idle_actor_terms()
-        zd = b.z.detach()
-        w_gate = (None if gate_act is None
-                  else gate_act / gate_act.sum().clamp(min=1.0))
+        zd = (b.mu if self.actor_z_mean else b.z).detach()
+        w_raw = gate_act
+        if self.actor_nominal_weight != 1.0:
+            w_lab = b.fault + self.actor_nominal_weight * (1.0 - b.fault)
+            w_raw = w_lab if w_raw is None else w_raw * w_lab
+        w_gate = (None if w_raw is None
+                  else w_raw / w_raw.sum().clamp(min=1.0))
 
         def batch_mean(x):
             return x.mean() if w_gate is None else (w_gate * x).sum()

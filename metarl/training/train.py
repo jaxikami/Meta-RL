@@ -54,7 +54,9 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     HOLD_MARGIN, HOLD_GATE_TARGET,
                                     FINETUNE_FROM, COLLECT_IN_WORKERS,
                                     SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS,
-                                    EVAL_SHARED_SHIELD, SCRATCH_MIN_ITERS)
+                                    EVAL_SHARED_SHIELD, SCRATCH_MIN_ITERS,
+                                    META_Z_ONLY_ADAPT, META_ACTOR_Z_MEAN,
+                                    META_ACTOR_NOMINAL_WEIGHT)
 from metarl.training.arms import (arm_paths, get_arm, _build_agent,
                                   install_shared_shield, warm_sources)
 from metarl.training.early_stopping import EarlyStopper, time_budget_stop
@@ -307,6 +309,16 @@ def _warm_start(spec, agent, n_collect):
             f"[{label}] {exc} Run `python -m metarl "
             f"train_{spec.warm_start}` first, or `all`.") from None
     agent.freeze_obs_norm()
+    if spec.use_context:
+        agent.actor_z_mean = META_ACTOR_Z_MEAN
+        agent.actor_nominal_weight = META_ACTOR_NOMINAL_WEIGHT
+        n_free = (agent.restrict_actor_to_z() if META_Z_ONLY_ADAPT else
+                  sum(p.numel() for p in agent.actor.parameters()
+                      if p.requires_grad))
+        print(f"  actor adapts {'only through z' if META_Z_ONLY_ADAPT else 'freely'}"
+              f" ({n_free:,} trainable parameters); its update reads "
+              f"{'the posterior mean' if META_ACTOR_Z_MEAN else 'a sampled z'}"
+              f", unlabelled transitions weigh {META_ACTOR_NOMINAL_WEIGHT:g}")
     if FINETUNE_FROM and spec.use_context:
         agent.load(FINETUNE_FROM)
         actor_warmup = 0

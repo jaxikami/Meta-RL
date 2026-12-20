@@ -162,6 +162,17 @@ class ActingMixin:
                               device=z.device)
         return torch.sigmoid(self.gate_sharpness * net(z))
 
+    def _allowed_kind_share(self, z):
+        """The classifier's belief on z that the fault is an allowed kind.
+
+        Its probabilities over the fault kinds ("no fault" left out, which
+        the gate itself judges), summed over the kinds ``gate_kind_allow``
+        lets the gate open for.
+        """
+        p = torch.softmax(self._fault_r(z), dim=-1)[..., 1:]
+        allow = torch.as_tensor(self.gate_kind_allow[1:], device=p.device)
+        return (p * allow).sum(-1) / p.sum(-1).clamp(min=1e-8)
+
     @staticmethod
     def _gated(base_a, a, gate):
         """``base_a + gate * (a - base_a)``, still in [-1, 1]."""
@@ -228,6 +239,8 @@ class ActingMixin:
                                           with_logprob=False, noise=noise)
             if self.adapt_gate:
                 g = self._gate_open(self._gate_r, z)
+                if self.gate_kind_allow is not None:
+                    g = g * self._allowed_kind_share(z)
                 if self.gate_floor is not None:
                     g = torch.clamp(g, min=float(self.gate_floor))
                 if self._base_shares_history:

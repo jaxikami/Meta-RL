@@ -120,6 +120,8 @@ class CheckpointMixin:
             ckpt["base_actor"] = self.base_actor.state_dict()
             ckpt["gate"] = self.gate.state_dict()
             ckpt["gate_sharpness"] = self.gate_sharpness
+            if self.gate_kind_allow is not None:
+                ckpt["gate_kind_allow"] = self.gate_kind_allow.tolist()
         # The APN's KineticNet as refined during training: the policy was
         # trained against it, not against the one on disk.
         if self.kinetic is not None:
@@ -226,6 +228,7 @@ class CheckpointMixin:
             self.base_actor.load_state_dict(ckpt["base_actor"])
             self.gate.load_state_dict(ckpt["gate"])
             self._mark_base_stale()
+            self.set_gate_kinds(ckpt.get("gate_kind_allow"))
             stored = ckpt.get("gate_sharpness")
             if stored is not None and float(stored) != self.gate_sharpness:
                 print(f"[info] adopting checkpoint gate_sharpness={stored} "
@@ -240,7 +243,7 @@ class CheckpointMixin:
         self._mark_rollout_stale()
         self.clear_z()
 
-    def restrict_actor_to_z(self):
+    def restrict_actor_to_z(self, film_decay=0.0):
         """Train only the actor's FiLM projection weights and log-std head.
 
         The trunk, the mean head and the FiLM biases keep their loaded
@@ -248,18 +251,35 @@ class CheckpointMixin:
         from it only through z. Frozen parameters get no gradient, so AdamW
         and the decay toward the source leave them be.
 
+        Args:
+            film_decay: AdamW weight decay of the FiLM weights, toward zero
+                (the source's policy; a warm start zeroes them). ``_adamw``
+                exempts them, which suits an actor free to ignore z, not one
+                whose only freedom they are.
+
         Returns:
             The number of parameters that still train.
         """
         trainable = 0
+        film, other = [], []
         for name, p in self.actor.named_parameters():
             parts = name.split(".")
             if parts[0] == "history":
                 continue                      # frozen by the warm start
-            keep = (parts[0] == "log_std_head"
-                    or ("films" in parts and parts[-1] == "weight"))
+            is_film = "films" in parts and parts[-1] == "weight"
+            keep = parts[0] == "log_std_head" or is_film
             p.requires_grad_(keep)
-            trainable += p.numel() if keep else 0
+            if keep:
+                trainable += p.numel()
+                (film if is_film else other).append(p)
+        if film_decay > 0.0:
+            lr = self.actor_opt.param_groups[0]["lr"]
+            groups = [(film, float(film_decay)),
+                      ([p for p in other if p.ndim >= 2], self.weight_decay),
+                      ([p for p in other if p.ndim < 2], 0.0)]
+            self.actor_opt = torch.optim.AdamW(
+                [{"params": ps, "weight_decay": wd} for ps, wd in groups
+                 if ps], lr=lr)
         return trainable
 
     def warm_start_from(self, path, anchor_weight=0.0, anchor_fault_frac=1.0,

@@ -12,7 +12,7 @@ import numpy as np
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import PROD_REWARD_PER_ETH, VIOLATION_SPIKE
 from metarl.env.faults import (DISTURBANCE_ALIASES, DISTURBANCE_KIND_INDEX,
-                               DISTURBANCE_INDEX_MAP)
+                               DISTURBANCE_INDEX_MAP, N_DISTURBANCE_KINDS)
 from metarl.training.config import (SELECT_MAX_WORST_VIOL, SELECT_VIOL_WEIGHT,
                                     SELECT_TAIL_FRAC,
                                     GATE_FAULT_KINDS, HELDOUT_DISTURBANCES,
@@ -147,6 +147,46 @@ def _branch_fault_code(cause):
     kind = branch.split("@", 1)[0]
     kind = DISTURBANCE_ALIASES.get(kind, kind)
     return int(DISTURBANCE_KIND_INDEX.get(kind, 0))
+
+
+def allowed_kinds(panels, ref):
+    """Per fault kind, whether the corrected policy beat the reference.
+
+    A kind is allowed when its panel branch's score, averaged over
+    ``panels``, is above the reference's on that branch. Kinds the panel
+    does not test, and "no fault" (index 0), stay shut.
+
+    Args:
+        panels: Recent checks' ``panel`` dicts (run with every kind allowed).
+        ref: The reference's held-out result (its ``panel``).
+
+    Returns:
+        Float32 array of N_DISTURBANCE_KINDS + 1 flags (0 or 1).
+    """
+    allow = np.zeros(N_DISTURBANCE_KINDS + 1, dtype=np.float32)
+    for name, rp in ref.get("panel", {}).items():
+        gains = [p[name]["score"] - rp["score"] for p in panels if name in p]
+        if gains and float(np.mean(gains)) > 0.0:
+            allow[_branch_fault_code(name)] = 1.0
+    return allow
+
+
+def masked_score(ho, ref, allow):
+    """A check's held-out score were its gate shut on the kinds not allowed.
+
+    Those branches take the reference's numbers (the gate shut is the
+    reference's policy); the undisturbed set and the allowed branches keep
+    their own. An estimate: classifier errors can open or shut the gate on
+    the wrong kind, so a selected check is confirmed with the mask on.
+    """
+    panel = ho.get("panel", {})
+    if not panel:
+        return ho["score"]
+    d = float(np.mean([
+        (p if allow[_branch_fault_code(n)] else ref["panel"][n])["score"]
+        for n, p in panel.items()]))
+    w = HELDOUT_DISTURB_WEIGHT
+    return (1.0 - w) * ho["undisturbed_score"] + w * d
 
 
 def _anchor_drift(regress, loaded_misses):

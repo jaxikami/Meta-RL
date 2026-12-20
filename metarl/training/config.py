@@ -544,6 +544,47 @@ META_ACTOR_Z_MEAN = True
 # fault, while ~70% of the training transitions are unlabelled (30% of the
 # episodes undisturbed, the rest before their onset). 1 weighs all alike.
 META_ACTOR_NOMINAL_WEIGHT = 0.25
+# AdamW decay of the actor's FiLM weights toward zero (saferl's policy) under
+# META_Z_ONLY_ADAPT. Undecayed (fair6), they drifted to RMS 0.3 (max 2.4) in
+# 1,000 iterations following critic noise: the critic rated the corrected
+# and saferl's actions within +-0.05 at one state while the correction cost
+# ~0.07 a step, and it lost 0.3-0.6 of the post-onset reward even with no
+# fault (temp_test/diag_critic.py, diag_z_parts.py, Dec 2026). At lr 5e-4
+# the decay's time constant is 1 / (lr x decay) = 2,000 updates (80
+# iterations), and a weight settles at its mean Adam step / decay, so only
+# gradients that keep one sign move it far.
+META_FILM_DECAY = 1.0
+# Open the adaptation gate only for the fault kinds on which the corrected
+# policy beat saferl at the last SELECT_SMOOTH_CHECKS held-out checks
+# (``allowed_kinds``), through the fault-kind classifier on z. fair6's
+# correction gained ~2.5% on leaks and lost up to 4.4% on storage, toxin and
+# kinetics faults, and the shared score hid both. A check that would become
+# the best is confirmed with the mask on before it is selected.
+META_GATE_BY_KIND = True
+# After the warm-up, learn the actor's FiLM weights from paired plant
+# branches (metarl/training/es.py) instead of the critic's gradient, which
+# could not rank the correction's small action changes (fair6). The SAC
+# updates, the encoder, the gate and the classifier stop with the warm-up:
+# what the correction reads holds still while it is learned.
+META_ACTOR_ES = True
+# Random directions the FiLM weights move in (of 12,288).
+META_ES_SUBSPACE = 256
+# Perturbation scale in subspace coordinates: a basis column has unit norm,
+# so a draw moves the weights by ~sigma x sqrt(SUBSPACE) = 4.8 (RMS 0.04;
+# fair6's undecayed weights ended at RMS 0.3).
+META_ES_SIGMA = 0.3
+META_ES_LR = 0.05
+# Decay of the coordinates toward zero (saferl) per Adam step, x lr: a
+# coordinate settles at its mean normalised step / decay, at most 2.
+META_ES_DECAY = 0.5
+# Scenarios an iteration (one per worker) and antithetic pairs each.
+META_ES_SCENARIOS = 12
+META_ES_PAIRS = 4
+# Of the training draws without a fault, the share kept: with the gate shut
+# both twins act alike and tie, so they cost a branch and teach little.
+META_ES_NOMINAL_KEEP = 0.3
+# ES iterations after the warm-up (a run's cap; early stopping may end it).
+META_ES_ITERS = 400
 
 # ─── No-regression selection (warm-started arms) ─────────────────────────────
 NO_REGRESS_ETH_REL = 0.04

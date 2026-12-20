@@ -83,7 +83,7 @@ from metarl.env.layout import (STATE_DIM, ACTION_DIM,
                                stage_mask_np, apply_stage_mask_np,
                                reactor_channel)
 from metarl.env.faults import (VALID_DISTURBANCES, DISTURBANCE_KIND_INDEX,
-                               PLANT_DISTURBANCES)
+                               PLANT_DISTURBANCES, N_DISTURBANCE_KINDS)
 from metarl.env.plant import DEPTH_GAIN, DISCHARGE_CUTOFF, FermentationPlant
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.common import device, LATENT_DIM
@@ -112,7 +112,8 @@ from metarl.training.rollouts import (collect_rollout, rollout_deterministic,
                                       collect_episode_record,
                                       ingest_episode_record)
 from metarl.training.heldout import (_regressions, tail_mean,
-                                     blended_heldout_score, violation_price)
+                                     blended_heldout_score, violation_price,
+                                     allowed_kinds, masked_score)
 from metarl.env.adapter import ALARM_IDS, N_ALARMS
 from metarl.training.workers import RolloutPool
 from metarl.training import plots
@@ -1345,6 +1346,133 @@ def check_z_only_actor():
     print(f"  z-only actor OK ({n_free:,} trainable; source action at z = 0)")
 
 
+def check_film_decay_and_kind_gate():
+    """FiLM weights decay toward the source; the gate opens per fault kind.
+
+    A zero-gradient step shrinks a FiLM weight by lr x decay. With no kind
+    allowed the agent acts as the gate's base policy; with every kind
+    allowed, as without the mask. The mask survives a checkpoint and the
+    rollout payload, and the selection helpers replace exactly the
+    disallowed branches by the reference's.
+    """
+    torch.manual_seed(11)
+    env = PlantFermentationEnv(max_steps=60)
+    with tempfile.TemporaryDirectory() as d:
+        _, path = _saved_source(d)
+        agent = _ctx_agent(adapt_gate=True, fault_cls_weight=1.0)
+        agent.warm_start_from(path, anchor_weight=0.0, decay_to_source=True,
+                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.freeze_obs_norm()
+        agent.restrict_actor_to_z(film_decay=1.0)
+        film = [p for n, p in agent.actor.named_parameters()
+                if ".films." in n and n.endswith(".weight")]
+        lr = agent.actor_opt.param_groups[0]["lr"]
+        with torch.no_grad():
+            for p in film:
+                p.fill_(0.5)
+        agent.actor_opt.zero_grad()
+        for p in agent.actor.parameters():
+            if p.requires_grad:
+                p.grad = torch.zeros_like(p)
+        agent.actor_opt.step()
+        agent._decay_toward_source()
+        assert all(torch.allclose(p, torch.full_like(p, 0.5 * (1.0 - lr)))
+                   for p in film), "FiLM weights did not decay toward zero"
+
+        task = sample_task(np.random.default_rng(2))
+
+        def acts(allow):
+            agent.set_gate_kinds(allow)
+            m = rollout_deterministic(env, agent, task)
+            return m["act_traj"], m["gate_traj"]
+        free = acts(None)
+        again = acts(None)
+        every = acts(np.ones(N_DISTURBANCE_KINDS + 1))
+        assert np.allclose(free[0], again[0]), "rollout not reproducible"
+        assert (np.allclose(free[0], every[0], atol=1e-6)
+                and np.allclose(free[1], every[1], atol=1e-6)), \
+            "an all-kinds mask changed the actions"
+        shut = acts(np.zeros(N_DISTURBANCE_KINDS + 1))
+        assert np.all(shut[1] == 0.0), "a no-kinds mask left the gate open"
+        mask = np.zeros(N_DISTURBANCE_KINDS + 1)
+        mask[DISTURBANCE_KIND_INDEX["leak"]] = 1.0
+        agent.set_gate_kinds(mask)
+        p2 = os.path.join(d, "kinds.pth")
+        agent.save(p2)
+        back = _ctx_agent(adapt_gate=True, fault_cls_weight=1.0)
+        back.load(p2)
+        assert np.array_equal(back.gate_kind_allow, mask)
+        other = _ctx_agent(adapt_gate=True, fault_cls_weight=1.0)
+        other.load_rollout_weights(agent.rollout_weights())
+        assert np.array_equal(other.gate_kind_allow, mask)
+        agent.set_gate_kinds(None)
+        other.load_rollout_weights(agent.rollout_weights())
+        assert other.gate_kind_allow is None
+
+    ref = {"panel": {"leak@0.008": {"score": 10.0},
+                     "toxin_spike@5": {"score": 10.0}}}
+    checks = [{"score": 0.0, "undisturbed_score": 20.0,
+               "panel": {"leak@0.008": {"score": 12.0},
+                         "toxin_spike@5": {"score": 7.0}}},
+              {"score": 0.0, "undisturbed_score": 20.0,
+               "panel": {"leak@0.008": {"score": 11.0},
+                         "toxin_spike@5": {"score": 11.0}}}]
+    allow = allowed_kinds([c["panel"] for c in checks], ref)
+    assert allow[DISTURBANCE_KIND_INDEX["leak"]] == 1.0
+    assert allow[DISTURBANCE_KIND_INDEX["toxin_spike"]] == 0.0   # mean 9 < 10
+    assert allow.sum() == 1.0
+    from metarl.training.config import HELDOUT_DISTURB_WEIGHT as w
+    s = masked_score(checks[0], ref, allow)
+    assert abs(s - ((1 - w) * 20.0 + w * (12.0 + 10.0) / 2)) < 1e-9
+    print("  FiLM decay toward saferl and per-kind gate OK")
+
+
+def check_film_es():
+    """ES branches reproduce the deployed episode and step uphill.
+
+    A branch with the agent's own FiLM weights scores exactly what a
+    from-scratch deterministic episode scores; a pair of distinct weights
+    scores differently; and on synthetic pair scores that follow a known
+    direction, one step moves the coordinates along it.
+    """
+    from metarl.training.es import (FilmES, branch_scores, get_film,
+                                    perturbations)
+    torch.manual_seed(5)
+    env = PlantFermentationEnv(max_steps=60)
+    with tempfile.TemporaryDirectory() as d:
+        _, path = _saved_source(d)
+        agent = _ctx_agent(adapt_gate=True, fault_cls_weight=1.0)
+        agent.warm_start_from(path, anchor_weight=0.0, decay_to_source=True,
+                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.freeze_obs_norm()
+        agent.gate_override = 1.0
+        task = sample_task(np.random.default_rng(4))
+        sched = [("leak", 30, 0.02, 0, None)]
+        theta = get_film(agent)
+        rng = np.random.default_rng(0)
+        bent = theta + 0.5 * rng.standard_normal(theta.size).astype(np.float32)
+        s_own, s_own2, s_bent = branch_scores(env, agent, task, sched,
+                                              [theta, theta, bent])
+        m = rollout_deterministic(env, agent, task, disturbance=sched)
+        ref = m["on_spec_ethanol"] - violation_price() * m["violations"]
+        assert abs(s_own - ref) <= 1e-6 * max(1.0, abs(ref)), (s_own, ref)
+        assert s_own == s_own2
+        assert s_bent != s_own, "a perturbed correction changed nothing"
+        assert np.array_equal(get_film(agent), theta), "branches leaked weights"
+
+        es = FilmES(agent, m=16, sigma=0.1, lr=0.05, decay=0.0, pairs=8,
+                    scenarios=4, seed=3)
+        jobs = es.jobs([(task, sched)] * 4)
+        w = np.random.default_rng(9).standard_normal(16)
+        results = []
+        for job in jobs:
+            eps = perturbations(job[3], 16)
+            results.append(np.stack([eps @ w, -(eps @ w)], 1))
+        es.tell(jobs, results)
+        assert float(es.u @ w) > 0.0, "ES stepped against the gradient"
+    print("  FiLM ES OK (branch = deployed episode; steps uphill)")
+
+
 def check_warm_start_and_gate():
     """Warm start acts as the source for every z; the gate blends base / actor."""
     torch.manual_seed(3)
@@ -1850,6 +1978,8 @@ def main():
     check_recurrent_encoder()
     check_warm_start_and_gate()
     check_z_only_actor()
+    check_film_decay_and_kind_gate()
+    check_film_es()
     check_warm_start_without_duals()
     check_shield()
     check_selection_logic()

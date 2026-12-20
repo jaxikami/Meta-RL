@@ -18,6 +18,7 @@ from metarl.training.arms import ARM_MODULES, ARMS, get_arm, _build_agent
 from metarl.training.tasks import make_arm_env
 from metarl.training.rollouts import (scenario_rollouts, branched_rollouts,
                                       collect_episode_record)
+from metarl.training.es import es_scenario
 
 # Per-episode trajectories only a traced evaluation scenario reads; dropped
 # from the others before they cross the process boundary.
@@ -82,6 +83,15 @@ def _scenario_job(job):
     rows = scenario_rollouts(env, agent, task, schedules, z_mode, index=index)
     return [r if keep else {k: v for k, v in r.items() if k not in TRACE_FIELDS}
             for r, keep in zip(rows, traced)]
+
+
+def _es_job(job):
+    """Run one ES scenario's antithetic pairs inside a worker process."""
+    (arm, weights, task, schedule, theta0, u, sigma, seeds, basis_seed, m,
+     index) = job
+    env, agent = _worker_agent(arm, weights)
+    return es_scenario(env, agent, task, schedule, theta0, u, sigma, seeds,
+                       basis_seed, m, index)
 
 
 class RolloutPool:
@@ -154,6 +164,17 @@ class RolloutPool:
         return [self._ex.submit(_collect_job,
                                 (self._arm(arm), weights) + tuple(j))
                 for j in jobs]
+
+    def es_async(self, agent, es, jobs, arm=None):
+        """Start ES scenarios (``FilmES.jobs``) with ``agent``'s weights.
+
+        Returns:
+            Futures of [pairs, 2] score arrays, in job order.
+        """
+        weights = agent.rollout_weights()
+        return [self._ex.submit(_es_job, (
+            self._arm(arm), weights, task, sched, es.theta0, es.u, es.sigma,
+            seeds, es.basis_seed, es.m, i)) for task, sched, i, seeds in jobs]
 
     def close(self):
         """Shut the workers down and restore PLANT_DEVICE and the thread

@@ -17,6 +17,7 @@ except ImportError:                                    # pragma: no cover
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import nominal_task, sample_task, N_REACTORS
+from metarl.env.faults import DISTURBANCE_INDEX_MAP
 from metarl.agent.common import LATENT_DIM, device
 from metarl.agent.replay import MultiTaskReplayBuffer
 from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
@@ -56,6 +57,11 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS,
                                     EVAL_SHARED_SHIELD, SCRATCH_MIN_ITERS,
                                     META_Z_ONLY_ADAPT, META_ACTOR_Z_MEAN,
+                                    META_FILM_DECAY, META_GATE_BY_KIND,
+                                    META_ACTOR_ES, META_ES_SUBSPACE,
+                                    META_ES_SIGMA, META_ES_LR, META_ES_DECAY,
+                                    META_ES_SCENARIOS, META_ES_PAIRS,
+                                    META_ES_NOMINAL_KEEP, META_ES_ITERS,
                                     META_ACTOR_NOMINAL_WEIGHT)
 from metarl.training.arms import (arm_paths, get_arm, _build_agent,
                                   install_shared_shield, warm_sources)
@@ -67,8 +73,10 @@ from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool
 from metarl.training.rollouts import collect_rollout, ingest_episode_record
 from metarl.training.heldout import (blended_heldout_score, _anchor_drift,
                                      _adapt_anchor, _anchor_kind_log,
-                                     _regressions)
+                                     _regressions, allowed_kinds,
+                                     masked_score)
 from metarl.training.workers import RolloutPool
+from metarl.training.es import FilmES
 from metarl.training.logs import _write_log
 from metarl.training.plots import plot_training_curves
 
@@ -189,7 +197,8 @@ LOG_KEYS = ("iter", "avg_reward", "avg_violations", "critic_loss",
             "heldout_gate_viol_tail", "heldout_panel", "heldout_undisturbed_per_task",
             "heldout_regressions", "heldout_anchor_weight",
             "heldout_anchor_kind_weights", "heldout_gate_late",
-            "heldout_score_smoothed")
+            "heldout_score_smoothed", "heldout_gate_kinds",
+            "heldout_confirmed", "es_stats")
 
 # Held-out results logged at every check, as "heldout_<key>".
 _HELDOUT_STATS = ("violations", "reward", "on_spec_ethanol", "score",
@@ -312,13 +321,16 @@ def _warm_start(spec, agent, n_collect):
     if spec.use_context:
         agent.actor_z_mean = META_ACTOR_Z_MEAN
         agent.actor_nominal_weight = META_ACTOR_NOMINAL_WEIGHT
-        n_free = (agent.restrict_actor_to_z() if META_Z_ONLY_ADAPT else
+        n_free = (agent.restrict_actor_to_z(META_FILM_DECAY)
+                  if META_Z_ONLY_ADAPT else
                   sum(p.numel() for p in agent.actor.parameters()
                       if p.requires_grad))
         print(f"  actor adapts {'only through z' if META_Z_ONLY_ADAPT else 'freely'}"
               f" ({n_free:,} trainable parameters); its update reads "
               f"{'the posterior mean' if META_ACTOR_Z_MEAN else 'a sampled z'}"
-              f", unlabelled transitions weigh {META_ACTOR_NOMINAL_WEIGHT:g}")
+              f", unlabelled transitions weigh {META_ACTOR_NOMINAL_WEIGHT:g}"
+              + (f"; FiLM weights decay {META_FILM_DECAY:g} toward saferl"
+                 if META_Z_ONLY_ADAPT and META_FILM_DECAY > 0.0 else ""))
     if FINETUNE_FROM and spec.use_context:
         agent.load(FINETUNE_FROM)
         actor_warmup = 0
@@ -596,6 +608,43 @@ def _train(arm):
     # The scores of the last selectable checks: selection and early stopping
     # read their mean (SELECT_SMOOTH_CHECKS).
     recent = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
+    # Per-kind gate (META_GATE_BY_KIND): those checks' own numbers.
+    recent_ho = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
+    by_kind = (META_GATE_BY_KIND and spec.multitask and ref_score is not None
+               and _noregress_mode(spec) == "score"
+               and getattr(agent, "adapt_gate", False)
+               and getattr(agent, "fault_head", None) is not None)
+    if by_kind:
+        print("  gate per fault kind: it opens only for the kinds on which "
+              "the corrected policy beat the reference at the last "
+              f"{SELECT_SMOOTH_CHECKS} checks")
+    pool_box = {"workers": workers}
+    # The FiLM weights learn by ES after the warm-up (META_ACTOR_ES).
+    es_on = (META_ACTOR_ES and spec.use_context and bool(spec.warm_start)
+             and META_Z_ONLY_ADAPT)
+    es = None
+    es_rng = np.random.default_rng(SEED + 12)
+
+    def check():
+        """One held-out check, in the worker pool while it works."""
+        try:
+            return blended_heldout_score(env, agent, heldout,
+                                         z_mode=HELDOUT_Z_MODE,
+                                         disturbed=spec.multitask,
+                                         pool=pool_box["workers"],
+                                         gate_skip=gate_skip)
+        except Exception as exc:
+            if pool_box["workers"] is None:
+                raise
+            print(f"\n[held-out] worker pool failed ({exc!r}); "
+                  f"continuing in-process")
+            pool_box["workers"].close()
+            pool_box["workers"] = None
+            collector.pool = None
+            return blended_heldout_score(env, agent, heldout,
+                                         z_mode=HELDOUT_Z_MODE,
+                                         disturbed=spec.multitask,
+                                         gate_skip=gate_skip)
     min_stop_it = (actor_warmup + META_MIN_ACTOR_ITERS if spec.warm_start
                    else SCRATCH_MIN_ITERS)
     regress = []
@@ -611,28 +660,47 @@ def _train(arm):
         if spec.use_context:
             agent.kl_lambda = META_KL_LAMBDA * (1.0 if FINETUNE_FROM else min(1.0, it / KL_ANNEAL_ITERS))
 
-        # This iteration's episodes run with the weights from before its
-        # updates (in the workers, concurrently with them) and enter the
-        # replay after them.
-        started = collector.start([int(np.random.randint(len(pool)))
-                                   for _ in range(n_collect)])
-        if started[1] is None:
-            for r, v in collector.finish(started):
-                reward_hist.append(r)
-                viol_hist.append(v)
-
         stats = None
-        for u in range(UPDATES_PER_ITER):
-            stats = agent.update(
-                replay, meta_batch=META_BATCH if spec.multitask else 1,
-                batch_size=BATCH_SIZE, context_size=CONTEXT_SIZE,
-                min_buffer=MIN_BUFFER,
-                want_stats=(u == UPDATES_PER_ITER - 1),
-                train_actor=it > actor_warmup)
-        if started[1] is not None:
-            for r, v in collector.finish(started):
-                reward_hist.append(r)
-                viol_hist.append(v)
+        if es_on and it > actor_warmup:
+            if es is None:
+                es = FilmES(agent, META_ES_SUBSPACE, META_ES_SIGMA,
+                            META_ES_LR, META_ES_DECAY, META_ES_PAIRS,
+                            META_ES_SCENARIOS, SEED + 11)
+                print(f"\n[{label}] the actor's FiLM weights now learn from "
+                      f"paired plant branches: {META_ES_SCENARIOS} "
+                      f"scenarios x {META_ES_PAIRS} pairs an iteration, "
+                      f"{META_ES_SUBSPACE} directions, sigma "
+                      f"{META_ES_SIGMA:g}; encoder, gate and critics held")
+            es_stats = _es_step(es, agent, env, collector, pool, pool_box,
+                                es_rng)
+            log["es_stats"].append([it, es_stats])
+            if hasattr(pbar, "set_postfix"):
+                pbar.set_postfix(es_diff=f"{es_stats['es_abs_diff']:.2e}",
+                                 tied=f"{es_stats['es_tied']:.2f}",
+                                 u=f"{es_stats['es_u_norm']:.2f}",
+                                 hoS=f"{ho.get('score', float('nan')):.4e}")
+        else:
+            # This iteration's episodes run with the weights from before its
+            # updates (in the workers, concurrently with them) and enter the
+            # replay after them.
+            started = collector.start([int(np.random.randint(len(pool)))
+                                       for _ in range(n_collect)])
+            if started[1] is None:
+                for r, v in collector.finish(started):
+                    reward_hist.append(r)
+                    viol_hist.append(v)
+
+            for u in range(UPDATES_PER_ITER):
+                stats = agent.update(
+                    replay, meta_batch=META_BATCH if spec.multitask else 1,
+                    batch_size=BATCH_SIZE, context_size=CONTEXT_SIZE,
+                    min_buffer=MIN_BUFFER,
+                    want_stats=(u == UPDATES_PER_ITER - 1),
+                    train_actor=it > actor_warmup and not es_on)
+            if started[1] is not None:
+                for r, v in collector.finish(started):
+                    reward_hist.append(r)
+                    viol_hist.append(v)
 
         avg_r = float(np.mean(reward_hist[-50:]))
         avg_v = float(np.mean(viol_hist[-50:]))
@@ -642,23 +710,7 @@ def _train(arm):
         held = it <= actor_warmup
         every = HELDOUT_WARMUP_EVAL_EVERY if held else HELDOUT_EVAL_EVERY
         if it == 1 or it == actor_warmup or it % every == 0:
-            try:
-                ho = blended_heldout_score(env, agent, heldout,
-                                           z_mode=HELDOUT_Z_MODE,
-                                           disturbed=spec.multitask,
-                                           pool=workers, gate_skip=gate_skip)
-            except Exception as exc:
-                if workers is None:
-                    raise
-                print(f"\n[held-out] worker pool failed ({exc!r}); "
-                      f"continuing in-process")
-                workers.close()
-                workers = None
-                collector.pool = None
-                ho = blended_heldout_score(env, agent, heldout,
-                                           z_mode=HELDOUT_Z_MODE,
-                                           disturbed=spec.multitask,
-                                           gate_skip=gate_skip)
+            ho = check()
             fresh = True
             _log_heldout(log, ho, it)
             regress = []
@@ -685,12 +737,39 @@ def _train(arm):
             # actor, bit for bit), so only checks after it can be selected.
             if not held:
                 recent.append(ho["score"])
+                recent_ho.append({k: ho[k] for k in (
+                    "score", "undisturbed_score", "panel")})
             ho_sel = (dict(ho, score=float(np.mean(recent))) if recent
                       else ho)
+            allow = None
+            if by_kind and recent_ho:
+                allow = allowed_kinds([h["panel"] for h in recent_ho],
+                                      ref_score)
+                ho_sel = dict(ho, score=float(np.mean(
+                    [masked_score(h, ref_score, allow) for h in recent_ho])))
+                log["heldout_gate_kinds"].append(
+                    [it, [DISTURBANCE_INDEX_MAP[k] for k in
+                          np.flatnonzero(allow) if k > 0]])
+                if not held and ho_sel["score"] > best.score:
+                    # The estimate assumes the classifier routes each fault
+                    # to its own kind; run the check as it would deploy.
+                    agent.set_gate_kinds(allow)
+                    try:
+                        ho_c = check()
+                    finally:
+                        agent.set_gate_kinds(None)
+                    log["heldout_confirmed"].append(
+                        [it, ho_sel["score"], ho_c["score"]])
+                    ho_sel = dict(ho_c, score=min(ho_sel["score"],
+                                                  ho_c["score"]))
             log["heldout_score_smoothed"].append(ho_sel["score"])
             if not held and best.consider(ho_sel, regress, it):
                 os.makedirs(POLICY_DIR, exist_ok=True)
-                agent.save(best_path)
+                agent.set_gate_kinds(allow)
+                try:
+                    agent.save(best_path)
+                finally:
+                    agent.set_gate_kinds(None)
 
         if stopper is not None and fresh and (it == 1 or not held):
             stop, reason = stopper.should_stop(
@@ -698,6 +777,8 @@ def _train(arm):
                 ho_sel["score"], extra_ok=not regress)
             if stop and it < min_stop_it and reason.startswith("plateaued"):
                 stop = False
+        if not stop and es_on and it - actor_warmup >= META_ES_ITERS:
+            stop, reason = True, f"ES budget ({META_ES_ITERS} iterations)"
         if not stop:
             reason = time_budget_stop()
             stop = bool(reason)
@@ -721,14 +802,44 @@ def _train(arm):
             log["stop_reason"] = reason
             break
 
-    if workers is not None:
-        workers.close()
+    if pool_box["workers"] is not None:
+        pool_box["workers"].close()
     os.makedirs(POLICY_DIR, exist_ok=True)
     agent.save(final_path)
     _write_log(log, label)
     plot_training_curves()
     _print_summary(spec, agent, best, ref_score, gate_skip, log, ho)
     return agent
+
+
+def _es_step(es, agent, env, collector, pool, pool_box, rng):
+    """One ES iteration: draw scenarios as training does, score the pairs, step.
+
+    Undisturbed draws are kept with META_ES_NOMINAL_KEEP (their twins mostly
+    tie behind a shut gate).
+    """
+    draws = []
+    while len(draws) < es.scenarios:
+        _, task, sched, _ = collector._draw(int(rng.integers(len(pool))))
+        if sched or rng.random() < META_ES_NOMINAL_KEEP:
+            draws.append((task, sched))
+    jobs = es.jobs(draws)
+    results = None
+    if pool_box["workers"] is not None:
+        try:
+            results = [f.result()
+                       for f in pool_box["workers"].es_async(agent, es, jobs)]
+        except Exception as exc:
+            print(f"\n[es] worker pool failed ({exc!r}); continuing "
+                  f"in-process")
+            pool_box["workers"].close()
+            pool_box["workers"] = None
+            collector.pool = None
+    if results is None:
+        results = es.run_in_process(env, agent, jobs)
+    stats = es.tell(jobs, results)
+    es.install(agent)
+    return stats
 
 
 def _print_summary(spec, agent, best, ref_score, gate_skip, log, ho):

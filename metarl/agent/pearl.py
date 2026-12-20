@@ -332,6 +332,10 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         self._apn_r = _on_rollout_device(self.apn)
         self._base_r = _on_rollout_device(self.base_actor)
         self._gate_r = _on_rollout_device(self.gate)
+        self._fault_r = _on_rollout_device(self.fault_head)
+        # Per fault kind (index 0: no fault), whether the gate may open for
+        # it (``set_gate_kinds``); None: for every kind.
+        self.gate_kind_allow = None
         self._default_a_r = self._default_a.to(ROLLOUT_DEVICE)
         self._roll_stale = False
         self._base_stale = False
@@ -408,6 +412,8 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                 self._encoder_r.load_state_dict(self.encoder.state_dict())
             if self.gate is not None:
                 self._gate_r.load_state_dict(self.gate.state_dict())
+            if self.fault_head is not None:
+                self._fault_r.load_state_dict(self.fault_head.state_dict())
             self._roll_stale = False
         if self._base_stale:
             self._base_r.load_state_dict(self.base_actor.state_dict())
@@ -439,6 +445,31 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
             self.aux_target_weights = torch.ones(width, device=device)
         self.aux_target_weights[int(index)] = float(weight)
 
+    def set_gate_kinds(self, allow):
+        """Let the adaptation gate open only for some fault kinds (None: all).
+
+        Args:
+            allow: One flag per fault kind, index 0 for "no fault" (unused)
+                and DISTURBANCE_INDEX_MAP's codes after it. Acting weighs the
+                gate by the allowed share of the fault-kind classifier's
+                belief on z.
+
+        Raises:
+            ValueError: If ``allow`` is given and this agent has no gate or
+                no fault-kind classifier, or it has the wrong length.
+        """
+        if allow is None:
+            self.gate_kind_allow = None
+            return
+        if not self.adapt_gate or self.fault_head is None:
+            raise ValueError("a per-kind gate needs the adaptation gate and "
+                             "the fault-kind classifier")
+        a = np.asarray(allow, dtype=np.float32).ravel()
+        if a.size != N_DISTURBANCE_KINDS + 1:
+            raise ValueError(f"expected {N_DISTURBANCE_KINDS + 1} per-kind "
+                             f"flags, got {a.size}")
+        self.gate_kind_allow = a
+
     def rollout_weights(self):
         """Everything a rollout needs, as picklable arrays (worker processes)."""
         to_np = lambda m: {k: v.detach().cpu().numpy()          # noqa: E731
@@ -460,6 +491,10 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
             # five-reactor evaluation's decoded draw) would otherwise read its
             # untrained head, which decoded every draw as ~1.0.
             "aux": None if self.aux is None else to_np(self.aux),
+            "fault_head": (None if self.fault_head is None
+                           else to_np(self.fault_head)),
+            "gate_kind_allow": (None if self.gate_kind_allow is None
+                                else self.gate_kind_allow.copy()),
         }
 
     def load_rollout_weights(self, weights):
@@ -489,4 +524,8 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
             self.install_kinetic(as_t(weights["apn_kinetic"]))
         if weights.get("aux") is not None and self.aux is not None:
             self.aux.load_state_dict(as_t(weights["aux"]))
+        if (weights.get("fault_head") is not None
+                and self.fault_head is not None):
+            self.fault_head.load_state_dict(as_t(weights["fault_head"]))
+        self.set_gate_kinds(weights.get("gate_kind_allow"))
         self._mark_rollout_stale()

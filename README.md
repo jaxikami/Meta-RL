@@ -65,8 +65,9 @@ minute; it ends with `ALL SMOKE CHECKS PASSED`):
 python tests/smoke_test.py
 ```
 
-To see every step of the study once, run a tiny version. It takes a few
-minutes and its agents have learned nothing yet:
+To see every step of the study once, run a tiny version. Training and testing
+take about five minutes, and the z test at the end about ten more. The agents
+have learned nothing yet:
 
 ```powershell
 $env:PLANT_META_ITERS=2; $env:PLANT_EVAL_EPISODES=2; $env:PLANT_RUN_TAG="trial"; python -m metarl all

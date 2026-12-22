@@ -1,5 +1,6 @@
 """The ported plant: parity, layout, tasks, mass, storage, lots, privileged state."""
 
+import ast
 import os
 
 import numpy as np
@@ -18,13 +19,14 @@ from metarl.env.layout import (STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM,
                                DEFAULT_MASKED_ACTION, TIME_ACTION_DIMS,
                                stage_mask_np, apply_stage_mask_np)
 from metarl.env.faults import DISTURBANCE_KIND_INDEX
-from metarl.env.plant import DISCHARGE_CUTOFF, FermentationPlant
+from metarl.env.plant import FermentationPlant
+from metarl.env.plant_flows import DISCHARGE_CUTOFF
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.history import token_index
 from metarl.training import config as cfg
 from metarl.training.tasks import make_env, apply_fault_schedule
 from metarl.training.heldout import violation_price
-from tests.helpers import (CTX, T1, PORTED_MODULES, PORTED_APN_MODULES, _ROOT,
+from tests.helpers import (CTX, T1, SAME_CODE, _ROOT,
                            PPO_ROOT, _clock, _pol_idle, _pol_deliberate,
                            _pol_open_loop, _pol_full_throttle, _run,
                            _ppo_modules)
@@ -45,35 +47,40 @@ class _DrainProbe(PlantFermentationEnv):
         return super().reset()
 
 
+def _code(path):
+    """A module's code without comments, docstrings, imports and package names."""
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if not isinstance(body, list):
+            continue
+        node.body = [n for n in body
+                     if not isinstance(n, (ast.Import, ast.ImportFrom))
+                     and not (isinstance(n, ast.Expr)
+                              and isinstance(n.value, ast.Constant)
+                              and isinstance(n.value.value, str))]
+    text = ast.dump(tree)
+    for ours, theirs in (("metarl.apn.", "safety."), ("metarl/apn/", "safety/")):
+        text = text.replace(ours, theirs)       # in printed messages
+    return text
+
+
 def check_parity_with_fermentation_ppo():
-    """The environment is Fermentation-PPO's, source and behaviour."""
+    """The plant and the shield still behave as Fermentation-PPO's.
+
+    Files taken over as they are must have the same code (comments may
+    differ). plant.py and safe.py are arranged differently here, so both
+    plants run side by side under every evaluation fault.
+    """
     ppo = _ppo_modules()
     if ppo is None:
         print(f"  parity with Fermentation-PPO SKIPPED (no checkout at {PPO_ROOT})")
         return
-    here = os.path.join(_ROOT, "metarl", "env")
-
-    def body(path):
-        """Source with either project's module paths neutralised."""
-        with open(path, encoding="utf-8") as f:
-            text = f.read().replace("\r\n", "\n")
-        for pkg in ("metarl.env", "envs"):
-            text = text.replace(f"from {pkg}.", "from PKG.")
-            text = text.replace(f"{pkg.replace('.', '/')}/", "PKG/")
-        for pkg in ("metarl.apn", "safety", "reporting"):
-            text = text.replace(f"{pkg}.", "SAFETY.")
-            text = text.replace(f"{pkg.replace('.', '/')}/", "SAFETY/")
-        return text
-
-    for m in PORTED_MODULES:
-        a = body(os.path.join(PPO_ROOT, "envs", f"{m}.py"))
-        b = body(os.path.join(here, f"{m}.py"))
-        assert a == b, f"metarl/env/{m}.py differs from Fermentation-PPO's envs/{m}.py"
-    for m in PORTED_APN_MODULES:
-        src = "reporting" if m == "validation_plots" else "safety"
-        a = body(os.path.join(PPO_ROOT, src, f"{m}.py"))
-        b = body(os.path.join(_ROOT, "metarl", "apn", f"{m}.py"))
-        assert a == b, f"metarl/apn/{m}.py differs from Fermentation-PPO's {src}/{m}.py"
+    for ours, theirs in SAME_CODE.items():
+        assert _code(os.path.join(_ROOT, "metarl", ours)) == _code(
+            os.path.join(PPO_ROOT, theirs)), (
+            f"the code of metarl/{ours} differs from Fermentation-PPO's {theirs}")
     import metarl.env.config as env_config
     ref = ppo["config"]
     for name in dir(ref):
@@ -116,9 +123,8 @@ def check_parity_with_fermentation_ppo():
                 worst = max(worst, abs(local - int(
                     info["reactor_violation_events"].sum())))
     assert worst <= 1, worst   # 8: one plant-wide event when nothing shipped
-    print(f"  parity with Fermentation-PPO OK ({len(PORTED_MODULES)} env and "
-          f"{len(PORTED_APN_MODULES)} APN modules "
-          f"equal its sources but for imports; the environment steps "
+    print(f"  parity with Fermentation-PPO OK ({len(SAME_CODE)} modules have "
+          f"the same code; the environment steps "
           f"bit-identically under all {len(ppo['disturbances'].EVAL_DISTURBANCES)}"
           f" evaluation faults; per-reactor events add up)")
 
@@ -370,10 +376,10 @@ def check_constraint_ids_and_lagrangian():
     assert env.reactor_overflow_lambda.max() == 0.0
     # The reward rates the selection prices a violation with are the
     # environment's.
-    from metarl.env import plant, safe
+    from metarl.env import plant_flows, safe
     assert safe.BASE_SPIKE == VIOLATION_SPIKE
     assert np.isclose(PROD_REWARD_PER_ETH,
-                      plant.PROD_REWARD_COEF / plant.PROD_REWARD_SCALE)
+                      plant_flows.PROD_REWARD_COEF / plant_flows.PROD_REWARD_SCALE)
     print("  constraint ids and Lagrangian switch OK (ids 1-9 are the "
           "environment's; lagrangian=False is the fixed-penalty case study; "
           "selection prices a violation "

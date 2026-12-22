@@ -1,10 +1,10 @@
-"""The APN shield (``ShieldMixin``): Safe PPO's multi-head APN around the policy.
+"""The shield around the policy (``ShieldMixin``); the shield itself: metarl/apn.
 
-L2 projects each rollout action (``_project``), L3 adapts the projection's
-buffers and residual within the episode (``observe_step``), the refiner
-refreshes KineticNet on the agent's own states (``observe_episode``), and the
-update adds the APN's safety gradient and mapping penalty to the actor's loss
-(``_apn_actor_terms``). The APN itself (``metarl.apn``) is frozen.
+    _project         moves an unsafe action back inside the limits
+    observe_step     adjusts the safety margins during an episode, from the
+                     plant's alarms and the mass balance ("L3")
+    observe_episode  keeps KineticNet up to date while the agent trains
+    _apn_actor_terms the shield's two terms in the actor's loss
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -152,7 +152,7 @@ class ShieldMixin:
 
         Call after every ``env.step`` of an episode the agent acts in. Raises
         the buffer of every constraint the plant alarmed on and re-locates a
-        moved storage or heat-removal limit (Safe PPO's ``observe``).
+        moved storage or heat-removal limit.
 
         Args:
             next_state: Flat observation after the step.
@@ -211,12 +211,11 @@ class ShieldMixin:
     def enable_refiner(self, every, episodes_per_step, seed=0):
         """Refresh KineticNet on this agent's own states while it trains.
 
-        Safe PPO's DAgger refresh (``metarl.apn.refiner``): it relabels the
-        policy's (state, action) pairs in the vectorized plant and fine-tunes
-        KineticNet on them every ``every`` refiner steps. A step is
-        ``episodes_per_step`` training episodes, Safe PPO's rollout per PPO
-        update. Only the training process refines; its workers receive the
-        weights with ``rollout_weights``.
+        Every ``every`` steps it labels the (state, action) pairs the policy
+        visited with the vectorized plant and fine-tunes KineticNet on them. A
+        step is ``episodes_per_step`` training episodes. Only the training
+        process does this; its workers receive the weights with
+        ``rollout_weights``.
         """
         if self.kinetic is None or every <= 0:
             return
@@ -281,7 +280,7 @@ class ShieldMixin:
 
     def _apn_actor_terms(self, actor_loss, o, feat, zd, gate, batch_mean,
                          apn_obs=None):
-        """Add Safe PPO's safety gradient and mapping penalty to the actor's loss.
+        """Add the safety gradient and the mapping penalty to the actor's loss.
 
         Both act on the actor's deterministic action as it would be sent
         before projection: the hinge on every head's margin, backpropagated

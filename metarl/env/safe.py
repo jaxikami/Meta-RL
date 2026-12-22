@@ -1,56 +1,31 @@
-"""Safe fermentation environment with Lagrangian constraint shaping.
+"""What breaking a limit costs: ``FermentationEnv``.
 
-This module defines FermentationEnv, the environment variant used with the
-safe PPO agent. It includes biochemical simulation, staged process logic, and
-constraint-aware reward shaping with both soft buffers and adaptive Lagrange
-multipliers.
+Limits (the ids used everywhere):
 
-Violation ids (the reactor-local ones are counted per reactor):
+    1  reactor too full          per reactor, every hour
+    2  reactor empty             per reactor, every hour
+    3  storage tank too full     every hour
+    4  storage tank too low      every hour
+    5  simulation unstable       ends the episode
+    6  mass balance not closed   at the episode end
+    7  product too dilute while discharging   per reactor, every hour
+    8  finished lot too dilute   per lot, and once if nothing was shipped
+    9  more heat than the cooling removes     every hour
 
-    1  reactor overflow       M_i > Mmax                               (per reactor, per step)
-    2  reactor underflow      M_i < DRY_FLOOR                          (per reactor, per step)
-    3  storage overflow       S > usable storage volume                (plant, per step)
-    4  storage underflow      S < S_MIN                                (plant, per step)
-    5  numerical instability  ODE blow-up / NaN                        (plant)
-    6  mass-balance drift     conservation residual beyond tolerance   (plant, episode end)
-    7  harvest titer floor    reactor i drains below MIN_HARVEST_TITER (per reactor, per step)
-    8  product purity spec    a lot's mean titer below MIN_PRODUCT_TITER
-                              (per lot, and once if nothing was shipped)
-    9  heat-removal capacity  plant CO2 evolution rate > MAX_HEAT_LOAD   (plant, per step)
+A lot is one batch's product, judged when its reactor has been cleaned and at
+the episode end. The reward paid for a rejected lot is taken back.
 
-Ids 7 and 8 are the Meta-RL plant's concentration constraints.  Each batch's
-discharge is one lot, released or rejected when that reactor's cleanup ends
-(and at episode end); a rejected lot's production reward is withdrawn.
+Three things make up a limit's cost:
+  * its Lagrange multiplier times how far past the limit the plant is. The
+    multiplier rises while the limit is broken and falls slowly otherwise;
+  * a small "soft wall" that starts shortly before the limit;
+  * fixed penalties, used INSTEAD of the multipliers in the ablation without
+    them (``fixed_violation_penalties``).
 
-Id 9 couples scheduling and control: the reactors share one cooling loop, so
-how fast each one is fed (control) and when the batches' fed-batch phases
-overlap (scheduling) together decide whether the plant stays under the cap.
-
-An outer step's ``violation_counts`` splits its violation EVENTS by id: every
-(inner step, constraint, instance) triple, the instance being the reactor
-for ids 1, 2 and 7, the lot for 8 and the plant otherwise.
-``violation_depth_max`` / ``violation_depth_sum`` hold the relative depth
-past the limit of those events (ids 5 and 6 have no depth).
-``violation_count`` is unchanged: the number of inner steps with any event.
-``near_miss_counts`` splits the NEAR MISSES the same way: (inner step,
-constraint, instance) triples inside that constraint's soft-wall buffer zone
-but not past its limit (reactor mass above 90% of Mmax or below 100 kg, storage
-above 90% of its usable volume or below 8 x S_MIN, a draining reactor's titer
-or a lot's running mean titer below 1.15 x spec, heat load above 90% of the
-cap).  ``near_miss_steps`` is the number of inner steps with any near miss.
-
-Violations are priced by the Lagrange multipliers alone.  The fixed
-per-violation penalties (a spike on every violation, the storage-underflow
-spike and the fixed part of a rejected lot's penalty) apply only with
-``fixed_violation_penalties``, the no-Lagrangian case study.  The soft walls
-and barriers that act before a limit is reached are reward shaping and apply
-in both.
-
-Mid-episode disturbances (``schedule_disturbance``, see metarl/env/disturbances.py) are
-the Meta-RL plant's fault kinds.  The plant is observed exactly.
-
-The inner step is FermentationPlant._step_internal(); this module adds its
-constraint pricing (_price_constraints(), stage by stage below).
+``info["violation_counts"]`` counts violation events by id: one for every
+hour, limit and reactor (or lot, or plant). ``violation_depth_max`` / ``_sum``
+say how far past the limit they were. ``near_miss_counts`` counts the same
+inside the soft walls.
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -60,7 +35,8 @@ from types import SimpleNamespace
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.plant import FermentationPlant, saturate, spike_scale
+from metarl.env.plant import FermentationPlant
+from metarl.env.step_events import saturate, spike_scale
 
 # Constraint ids counted per reactor (the rest are plant-wide; 8 is counted per lot).
 REACTOR_CONSTRAINTS = (1, 2, 7, 8)
@@ -101,36 +77,15 @@ class FermentationEnv(FermentationPlant):
         """
         self._init_plant(n_reactors, Mmax, max_flow_LF, max_flow_C5, control_action_interval)
 
-        # ── Lagrangian Multiplier Constraint Enforcement ─────────────────────
-        # Each constraint has a dedicated Lagrangian multiplier λ that grows
-        # when it is violated and decays when satisfied.  The penalty injected
-        # into the reward = λ × violation_magnitude, giving the PPO policy
-        # gradient a negative signal proportional to both the severity and
-        # persistence of violations.
-        #
-        # Two gradient-signal mechanisms work in concert:
-        #   1. λ-weighted hard penalty — fires when constraint is actively violated;
-        #      λ accumulates across episodes so repeated violations amplify.
-        #   2. Buffer-zone soft wall  — λ-independent quadratic ramp that activates
-        #      BEFORE the hard constraint, providing smooth early-warning gradient
-        #      so the policy steers away before hitting the cliff.
-        # A violation itself is priced by its multiplier only.  The no-Lagrangian
-        # case study instead prices it with fixed penalties (BASE_SPIKE and the
-        # rest; fixed_violation_penalties) and keeps every multiplier at 0.
+        # ── Lagrange multipliers (one per limit; price = multiplier x depth) ─
         self.lagrange_lr = 0.5             # Δλ = lr × violation per violated step
         self.lagrange_decay = 0.5 / 600.0  # Per-step exponential decay when satisfied
         self.lagrange_target_slack = 0.0   # Zero tolerance: any violation grows λ
         self.lagrange_max = 2.0            # Upper clamp: a saturated dual costs <= 2/step per constraint
 
-        # Buffer-zone soft-wall coefficients.  A quadratic penalty ramps smoothly
-        # from 0 at the buffer edge to BUFFER_COEF at the hard constraint boundary.
-        # Gradient = 2·BUFFER_COEF·depth / zone_width — smooth, nonzero, monotonic.
-        # This is λ-independent: fires every step regardless of violation history,
-        # ensuring PPO gradient always has a nonzero constraint-aware signal.
-        # (The underflow violation is normalized by DRY_FLOOR, so its signal
-        # spans [0, 1] instead of being crushed by division by Mmax.)
-        # Kept well below BASE_SPIKE (0.1): at 0.02 the walls plus purity
-        # shaping cost about as much as production in violation-free episodes.
+        # ── Soft walls: a quadratic penalty from 0 at the edge of a zone
+        # before the limit to BUFFER_COEF at the limit. Small, so that a clean
+        # episode still pays. ───────────────────────────────────────────────
         self.BUFFER_COEF = 0.005
         self.OVERFLOW_BUFFER_FRAC = 0.10        # Activates at 90% Mmax
         self.UNDERFLOW_BUFFER_KG = 100.0        # Activates at M < 100 kg
@@ -138,13 +93,8 @@ class FermentationEnv(FermentationPlant):
         # Activates at S < 8 × S_min (~10% of S_max)
         self.STORAGE_UNDERFLOW_BUFFER_MULT = 8.0
 
-        # ── Product quality (the Meta-RL plant's concentration constraints) ─
-        # Soft walls as for the inventory constraints: the titer floor's from
-        # 15% above spec on draining reactors, the purity spec's on each lot's
-        # running mean titer.  A rejected lot costs PURITY_PENALTY_COEF x its
-        # relative shortfall plus its dual, and its production reward is
-        # withdrawn.  Meta-RL prices it at 10x its violation spike (3.0 vs
-        # 0.3); the same ratio here against BASE_SPIKE = 0.1 gives 1.0.
+        # ── Product quality: soft walls from 15% above the specification, on
+        # the discharged product and on each lot's running mean ─────────────
         self.TITER_BUFFER_FRAC = 0.15
         self.PURITY_BUFFER_FRAC = 0.15
         # Dense, on every lot below 1.15x spec (including lots still ramping

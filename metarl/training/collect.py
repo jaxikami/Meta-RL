@@ -6,7 +6,7 @@ import numpy as np
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.training import config as cfg
 from metarl.training import fault_config as fault_cfg
-from metarl.training.tasks import draw_mismatch, maybe_schedule_disturbance
+from metarl.training.tasks import draw_faults, draw_mismatch
 from metarl.training.rollouts import collect_rollout, ingest_episode_record
 from metarl.training.workers import RolloutPool
 
@@ -40,13 +40,9 @@ class Collector:
             mismatch = draw_mismatch(self.mismatch_rng)
             if mismatch:
                 task = {**task, "mismatch": mismatch}
-        d = (maybe_schedule_disturbance(self.env, rng=self.rng, task_id=tid,
-                                        strat=self.strat,
-                                        patterns=self.patterns)
-             if self.multitask else None)
-        self.env.clear_disturbances()
-        return (tid, task, [] if d is None else list(d["schedule"]),
-                int(self.job_rng.integers(2 ** 31)))
+        sched = (draw_faults(self.rng, self.env.max_steps, tid, self.strat,
+                             self.patterns)[1] if self.multitask else [])
+        return tid, task, sched, int(self.job_rng.integers(2 ** 31))
 
     def start(self, tids):
         """Start one episode per task id; returns (jobs, futures or None)."""

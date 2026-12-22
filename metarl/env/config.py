@@ -1,18 +1,8 @@
-"""Static configuration of the plant, and the meta-RL task distribution.
+"""Constants of the plant, and the plant parameters that vary between episodes.
 
-The first half is Fermentation-PPO's ``envs/config.py`` verbatim: three
-heterogeneous fed-batch reactors (feed pumps 1x, 4x and 0.5x) sharing one LF /
-C5 feedstock pool and discharging into one central storage tank, the species,
-feeds, stage credits, the two titer specs and the plant heat-removal cap. The
-environment (``metarl.env.safe``) is that project's, so Safe PPO and the
-arms here are benchmarked on one plant; ``tests/smoke_test.py`` steps both
-side by side.
-
-The second half is this project's: the observation's per-reactor layout
-offsets and the meta-RL task distribution. Only FLOW quantities are
-randomized across tasks (feed concentration, each reactor's feed-pump gain and
-vessel leak); the chemistry is pinned at the nominal values on every task and
-in every reactor. The nominal task is the Fermentation-PPO plant exactly.
+First the fixed plant: equipment, feeds, recipe and limits. Then how the
+observation is laid out, and the "tasks": one task is one set of feed
+concentrations, pump gains and leaks (``sample_task``, ``nominal_task``).
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -54,8 +44,7 @@ S_INITIAL = 350000.0
 SPECIES_NAMES = ['CS', 'XS', 'LS', 'C', 'G', 'X', 'F', 'E', 'AC', 'Cell', 'Eth', 'CO2', 'ACT', 'HMF', 'Base']
 SPECIES_IDX = {name: i for i, name in enumerate(SPECIES_NAMES)}
 
-# Defines the physical maximum concentration (kg/L) realistically achievable for each specific species.
-# Used to statically normalize signals perfectly into the [0, 1] neural network range without crushing trace elements.
+# Highest concentration of each species, which scales the observation to [0, 1].
 C_MAX_LIMITS = np.array([
     100.0,  # CS
     5.0,    # XS
@@ -129,8 +118,7 @@ FLF_NORM = 2487.0 / 3600.0 * 4.0     # kg/s, largest LF pump
 FC5_NORM = 628.0 / 3600.0 * 4.0      # kg/s, largest C5 pump
 
 # ─── Product Quality Specification ───────────────────────────────────────────
-# The Meta-RL plant's concentration constraints (same chemistry and units as
-# C[Eth]).  The harvest titer floor acts on the outlet stream of every
+# The harvest titer floor acts on the outlet stream of every
 # draining reactor at every step; the purity spec acts on each batch's lot,
 # the mass-weighted mean titer of everything that batch discharged, judged
 # when the batch completes (and at episode end).
@@ -151,23 +139,16 @@ MAX_HEAT_LOAD = 540.0       # kg CO2/h, plant-wide
 
 
 # =============================================================================
-# META-RL: OBSERVATION LAYOUT AND TASK DISTRIBUTION (not in Fermentation-PPO)
+# OBSERVATION LAYOUT AND TASKS
 # =============================================================================
-# The plant layout, read at import because every module sizes itself from
-# N_REACTORS. "three" is Fermentation-PPO's plant; "five" is the
-# five_reactor sub-study's (five_reactor/ sets it before importing metarl,
-# and worker processes inherit it).
+# Number of reactors. "five" is for the five_reactor study, which sets this
+# variable before it imports metarl.
 PLANT_LAYOUT = os.environ.get("PLANT_LAYOUT", "three")
 N_SPECIES = len(SPECIES_NAMES)
 I_ETH = SPECIES_IDX['Eth']
 
-# Five of the three-reactor plant's vessels (220 t; pumps of its 1x, 4x and
-# 0.5x types) on its one tank, downstream draw, cooling loop and feedstock
-# pools, so the APN's plant-wide constants (S_MAX, MAX_HEAT_LOAD, S_OUT_RATE)
-# stay true and every vessel is hardware KineticNet trained on. The shared
-# utilities, not the vessels, then bound production. Five 132 t vessels with
-# the same total volume were tried first: the fixed 10 t charge diluted their
-# lots to ~74 g/L, under the 75 g/L purity spec, for every scripted recipe.
+# Vessels and pumps are of the three-reactor plant's types and share its tank,
+# feedstock and cooling loop, so the shield's constants stay valid.
 FIVE_REACTOR_MMAX = 220000.0
 FIVE_REACTOR_FLOW_SCALE = (1.0, 4.0, 0.5, 1.0, 0.5)
 
@@ -330,11 +311,10 @@ def _context(solids, gx, gains, leaks):
 
 
 def nominal_task():
-    """Return the nominal task theta_0: the Fermentation-PPO plant exactly.
+    """Return the nominal task: the plant as designed.
 
-    The sole training task for the single-regime arm (``saferl``). Its flow is ideal -- every pump gain 1.0, no leak, unscaled
-    feed -- so those arms never see a miscalibrated pump, a leaking vessel or
-    off-spec feedstock until evaluation.
+    The only task ``saferl`` trains on: every pump gain 1, no leak, normal
+    feed.
 
     Returns:
         Task dict with keys: C_C5, C_LF, flow, context, meta.

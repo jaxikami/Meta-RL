@@ -1,7 +1,7 @@
-"""Biorefinery POMDP sensor model for ``PlantFermentationEnv``.
+"""Realistic sensors: the partly hidden plant of ``PLANT_POMDP=1``.
 
-Models realistic industrial biorefinery instrumentation on top of the exact
-Fermentation-PPO plant without changing its physics, reward or constraints:
+The agent reads what a real plant would measure. Physics, reward and limits do
+not change:
 
   * **Online sensors (every control step, noisy):** reactor mass ``M``,
     central storage level ``S``, feedstock pools ``LF`` / ``C5``, and
@@ -37,8 +37,7 @@ from metarl.env.config import (
     R_MASS, R_STORAGE, SPECIES_IDX,
 )
 
-# Activated globally via PLANT_POMDP=1 (default off: preserves exact MDP
-# parity with Fermentation-PPO and all existing tests).
+# "POMDP": partially observable Markov decision process.
 POMDP_MODE = os.environ.get("PLANT_POMDP", "0") == "1"
 
 # Channel roles inside each 28-wide reactor observation row.

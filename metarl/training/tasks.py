@@ -10,13 +10,11 @@ import torch
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import (sample_task, N_REACTORS, CTX_SOLIDS, CTX_GX,
                                CTX_GAIN)
-from metarl.env.faults import (PLANT_DISTURBANCES, DISTURBANCE_ALIASES,
-                               ADDITIVE_DISTURBANCES,
-                               parse_active_disturbances)
 from metarl.env.adapter import PlantFermentationEnv
-from metarl.env.disturbances import FAULT_PATTERNS
+from metarl.env.disturbances import PLANT_DISTURBANCES, pattern_schedule
 from metarl.training import fault_config as fault_cfg
 from metarl.training import config as cfg
+
 
 def seed_everything(seed):
     """Seed Python, NumPy and Torch."""
@@ -28,12 +26,11 @@ def seed_everything(seed):
 
 
 def make_env(lagrangian=True):
-    """Construct the plant: Fermentation-PPO's Safe PPO environment.
+    """The plant, with the study's constraint prices.
 
     Args:
-        lagrangian: Price violations with the adaptive dual multipliers
-            (Safe PPO's environment); False is its no-Lagrangian case study,
-            fixed per-violation penalties instead.
+        lagrangian: Price violations with Lagrange multipliers; False: with
+            fixed penalties.
 
     Returns:
         A ``PlantFermentationEnv``.
@@ -100,7 +97,7 @@ def resolve_reactor(kind, reactor, index=0):
     """The reactor a fault spec acts on, for the ``index``-th episode.
 
     Args:
-        kind: Disturbance kind (aliases accepted).
+        kind: Fault kind.
         reactor: None (every reactor), an int, "rotate" (episode ``index``
             faults reactor ``index % N_REACTORS``) or "rotate+k" (reactor
             ``(index + k) % N_REACTORS``).
@@ -109,7 +106,6 @@ def resolve_reactor(kind, reactor, index=0):
     Returns:
         None for plant-wide kinds and plant-wide specs, else an int.
     """
-    kind = DISTURBANCE_ALIASES.get(kind, kind)
     if kind in PLANT_DISTURBANCES or reactor is None:
         return None
     if isinstance(reactor, str) and reactor.startswith("rotate"):
@@ -155,193 +151,109 @@ def apply_fault_schedule(env, disturbance, index=0):
                                  reactor=d["reactor"], end_step=d["end"])
 
 
-def pattern_schedule(kind, magnitude, pattern, onset, reactor=None,
-                     horizon=600, spike_h=24, gradual_h=180, treads=None,
-                     windows=None):
-    """One fault kind under one temporal pattern, as a list of fault dicts.
-
-    ``step``: ``magnitude`` from ``onset`` to the end. ``spike``: the same,
-    cleared after ``spike_h``. ``gradual``: ``treads`` steps over
-    ``gradual_h`` up to ``magnitude``. ``recurrent``: on in each (start, end)
-    of ``windows``, off between. A kind that fires once is cleared by an
-    entry of magnitude 1.0 (cell_viability's kill is not undone: the cells
-    regrow), an additive kind by its ``end``; a ramp of an additive kind adds
-    ``magnitude / treads`` per tread, of cell_viability multiplies by
-    ``magnitude ** (1 / treads)``, of any other kind steps linearly from 1.0.
-
-    Args:
-        kind: Disturbance kind (aliases accepted).
-        magnitude: Full-strength magnitude, as ``schedule_disturbance`` reads it.
-        pattern: One of FAULT_PATTERNS.
-        onset: First inner step (step / spike / gradual).
-        reactor: As in ``as_fault_schedule`` ("rotate" is kept).
-        horizon: Episode length in inner steps; entries past it are dropped.
-
-    Returns:
-        List of dicts with keys kind / onset / magnitude / reactor / end.
-
-    Raises:
-        ValueError: On an unknown pattern.
-    """
-    kind = DISTURBANCE_ALIASES.get(kind, kind)
-    additive = kind in ADDITIVE_DISTURBANCES
-    n = max(1, int(fault_cfg.META_DRIFT_TREADS if treads is None else treads))
-    last = int(horizon) - 1
-
-    def entry(t, mag, end=None):
-        end = None if end is None or end >= horizon else int(end)
-        return {"kind": kind, "onset": int(t), "magnitude": float(mag),
-                "reactor": reactor, "end": end}
-
-    def pulse(t0, t1):
-        return ([entry(t0, magnitude, t1)] if additive
-                else [entry(t0, magnitude), entry(t1, 1.0)])
-
-    if pattern == "step":
-        out = [entry(onset, magnitude)]
-    elif pattern == "spike":
-        out = pulse(onset, onset + int(spike_h))
-    elif pattern == "gradual":
-        times = [onset + int(round(k * gradual_h / max(n - 1, 1)))
-                 for k in range(n)]
-        if additive:
-            mags = [magnitude / n] * n
-        elif kind == "cell_viability":
-            mags = [magnitude ** (1.0 / n)] * n
-        else:
-            mags = [1.0 + (magnitude - 1.0) * (k + 1) / n for k in range(n)]
-        out = [entry(t, m) for t, m in zip(times, mags)]
-    elif pattern == "recurrent":
-        out = [e for t0, t1 in (windows or ()) for e in pulse(t0, t1)]
-    else:
-        raise ValueError(f"unknown fault pattern {pattern!r}; expected one "
-                         f"of {FAULT_PATTERNS}")
-    return [e for e in out if 1 <= e["onset"] <= last]
-
-
 class MagnitudeStratifier:
-    """Per-(task, kind) stratified draws over a disturbance magnitude range."""
+    """Spreads the fault sizes drawn for one (bucket, kind) over their range.
 
-    def __init__(self, n_strata=None, tail_weight=None):
-        self.n = max(1, int(fault_cfg.META_DISTURB_STRATA if n_strata is None
-                            else n_strata))
-        self.tail_weight = float(fault_cfg.META_DISTURB_TAIL_WEIGHT
-                                 if tail_weight is None else tail_weight)
+    The range is cut into META_DISTURB_STRATA slices, used in turn in random
+    order; the two end slices come up META_DISTURB_TAIL_WEIGHT times as often.
+    """
+
+    def __init__(self):
+        self.n = fault_cfg.META_DISTURB_STRATA
         self._cycles = {}
 
     def _fresh_cycle(self, rng):
-        reps = max(1, int(round(self.tail_weight)))
-        idx = []
-        for s in range(self.n):
-            edge = (s == 0 or s == self.n - 1) and self.n > 1
-            idx.extend([s] * (reps if edge else 1))
+        ends = int(round(fault_cfg.META_DISTURB_TAIL_WEIGHT))
+        idx = [s for s in range(self.n)
+               for _ in range(ends if s in (0, self.n - 1) else 1)]
         return [idx[i] for i in rng.permutation(len(idx))]
 
     def draw(self, rng, key, lo, hi):
-        """Draw one magnitude for ``key``, advancing that key's cycle."""
-        cycle = self._cycles.get(key)
-        if not cycle:
-            cycle = self._fresh_cycle(rng)
-            self._cycles[key] = cycle
-        s = cycle.pop()
+        """Draw one size for ``key``, advancing that key's cycle."""
+        if not self._cycles.get(key):
+            self._cycles[key] = self._fresh_cycle(rng)
+        s = self._cycles[key].pop()
         width = (hi - lo) / self.n
         return float(min(hi, lo + width * (s + rng.random())))
 
 
-def maybe_schedule_disturbance(env, prob=None, rng=None, task_id=None,
-                               strat=None, patterns=None,
-                               active_disturbances=None):
-    """Clear disturbances, then schedule a fault at random with probability ``prob``.
+def draw_faults(rng, horizon, task_id=None, strat=None, patterns=None, prob=None):
+    """The faults of one training episode, drawn at random.
 
-    One kind under one of ``patterns`` (FAULT_PATTERNS, timings drawn from
-    META_SPIKE_H / META_GRADUAL_FRAC / META_RECURRENT_*), or "compound": two
-    kinds stepping at one onset. A reactor is drawn for every per-reactor
-    fault (one uniformly, or all with META_PLANTWIDE_FRAC); every entry of
-    one pattern keeps its reactor.
+    Args:
+        rng: NumPy generator.
+        horizon: Episode length in hours.
+        task_id, strat: Replay bucket and ``MagnitudeStratifier`` that spread
+            the sizes over their range (None: uniform draws).
+        patterns: Pattern -> weight (META_FAULT_PATTERNS); None: always a step.
+        prob: Chance of a fault (None: META_DISTURB_PROB).
 
     Returns:
-        Dict describing the first fault (plus ``pattern`` and the full
-        ``schedule`` of (kind, onset, magnitude, reactor, end)), or None.
+        Tuple (pattern, schedule): the schedule lists (kind, onset, size,
+        reactor, end); (None, []) for an episode without a fault.
     """
-    env.clear_disturbances()
-    p = fault_cfg.META_DISTURB_PROB if prob is None else prob
-    rng = np.random.default_rng() if rng is None else rng
-    if rng.random() >= p:
-        return None
+    if rng.random() >= (fault_cfg.META_DISTURB_PROB if prob is None else prob):
+        return None, []
+    kinds = fault_cfg.META_DISTURB_KINDS
 
-    active = active_disturbances
-    if active is None:
-        active = getattr(env, "active_disturbances", None)
-    if active is None:
-        active = fault_cfg.META_DISTURB_KINDS
-    candidate_kinds = parse_active_disturbances(active)
-    if not candidate_kinds:
-        return None
-    horizon = int(env.max_steps)
-
-    def draw_mag(kind):
+    def draw_size(kind):
         lo, hi = fault_cfg.META_DISTURB_MAG_RANGES[kind]
         if strat is None:
             return float(rng.uniform(lo, hi))
         return strat.draw(rng, (task_id, kind), lo, hi)
-
-    def draw_onset():
-        f_lo, f_hi = fault_cfg.META_DISTURB_ONSET_FRAC
-        o = int(rng.uniform(f_lo, f_hi) * horizon)
-        return max(1, min(horizon - 1, o))
 
     def draw_reactor(kind):
         if kind in PLANT_DISTURBANCES or rng.random() < fault_cfg.META_PLANTWIDE_FRAC:
             return None
         return int(rng.integers(N_REACTORS))
 
-    def draw_windows(t):
-        out = []
-        while t < horizon - 1 and len(out) < fault_cfg.META_RECURRENT_MAX:
-            on = int(rng.integers(fault_cfg.META_RECURRENT_ON_H[0],
-                                  fault_cfg.META_RECURRENT_ON_H[1] + 1))
-            out.append((t, t + on))
-            t += on + int(rng.integers(fault_cfg.META_RECURRENT_OFF_H[0],
-                                       fault_cfg.META_RECURRENT_OFF_H[1] + 1))
-        return out
-
-    kind = str(rng.choice(candidate_kinds))
-    mag = draw_mag(kind)
-    onset = draw_onset()
+    # The order of these draws is part of a run's seed: keep it.
+    kind = str(rng.choice(kinds))
+    size = draw_size(kind)
+    onset = int(rng.uniform(*fault_cfg.META_DISTURB_ONSET_FRAC) * horizon)
+    onset = max(1, min(horizon - 1, onset))
     reactor = draw_reactor(kind)
-
-    if not patterns:
-        pattern = "step"
-    else:
+    pattern = "step"
+    if patterns:
         names = list(patterns)
         weights = np.asarray([patterns[k] for k in names], dtype=float)
         pattern = names[int(rng.choice(len(names), p=weights / weights.sum()))]
+
     if pattern == "compound":
-        pairs = [p_ for p_ in fault_cfg.META_COMPOUND_PAIRS
-                 if p_[0] in candidate_kinds and p_[1] in candidate_kinds]
-        if pairs and rng.random() < fault_cfg.META_COMPOUND_PAIR_FRAC:
+        pairs = fault_cfg.META_COMPOUND_PAIRS
+        if rng.random() < fault_cfg.META_COMPOUND_PAIR_FRAC:
             k1, k2 = pairs[int(rng.integers(len(pairs)))]
-            parts = [(k1, draw_mag(k1), draw_reactor(k1)),
-                     (k2, draw_mag(k2), draw_reactor(k2))]
+            parts = [(k1, draw_size(k1), draw_reactor(k1)),
+                     (k2, draw_size(k2), draw_reactor(k2))]
         else:
-            others = [k for k in candidate_kinds if k != kind]
-            kind2 = str(rng.choice(others)) if others else kind
-            parts = [(kind, mag, reactor),
-                     (kind2, draw_mag(kind2), draw_reactor(kind2))]
+            kind2 = str(rng.choice([k for k in kinds if k != kind]))
+            parts = [(kind, size, reactor),
+                     (kind2, draw_size(kind2), draw_reactor(kind2))]
         entries = [e for k, m, r in parts
                    for e in pattern_schedule(k, m, "step", onset, r, horizon)]
     else:
         entries = pattern_schedule(
-            kind, mag, pattern, onset, reactor, horizon,
-            spike_h=int(rng.integers(fault_cfg.META_SPIKE_H[0], fault_cfg.META_SPIKE_H[1] + 1)),
+            kind, size, pattern, onset, reactor, horizon,
+            spike_h=_draw_hours(rng, fault_cfg.META_SPIKE_H),
             gradual_h=int(fault_cfg.META_GRADUAL_FRAC * horizon),
-            treads=fault_cfg.META_DRIFT_TREADS, windows=draw_windows(onset))
+            treads=fault_cfg.META_DRIFT_TREADS,
+            windows=_draw_windows(rng, onset, horizon))
+    return pattern, [
+        (e["kind"], e["onset"], e["magnitude"],
+         None if e["kind"] in PLANT_DISTURBANCES else e["reactor"], e["end"])
+        for e in entries]
 
-    schedule = [(e["kind"], e["onset"], e["magnitude"],
-                 None if e["kind"] in PLANT_DISTURBANCES else e["reactor"],
-                 e["end"]) for e in entries]
-    for k, o, m, r, end in schedule:
-        env.schedule_disturbance(k, o, m, reactor=r, end_step=end)
-    first = schedule[0]
-    return {"kind": first[0], "onset": first[1], "magnitude": first[2],
-            "reactor": first[3], "pattern": pattern, "schedule": schedule}
+
+def _draw_hours(rng, bounds):
+    """A whole number of hours, uniform from ``bounds`` (both included)."""
+    return int(rng.integers(bounds[0], bounds[1] + 1))
+
+
+def _draw_windows(rng, onset, horizon):
+    """A recurrent fault's (start, end) windows from ``onset`` on."""
+    out, t = [], onset
+    while t < horizon - 1 and len(out) < fault_cfg.META_RECURRENT_MAX:
+        on = _draw_hours(rng, fault_cfg.META_RECURRENT_ON_H)
+        out.append((t, t + on))
+        t += on + _draw_hours(rng, fault_cfg.META_RECURRENT_OFF_H)
+    return out

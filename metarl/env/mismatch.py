@@ -1,16 +1,12 @@
-"""Plant-model mismatch: kinetics and flows the modelled plant lacks.
+"""Plants that differ from the model ("plant-model mismatch").
 
-The plant the agents train on runs ``metarl.env.kinetics`` (Fermentation-PPO's,
-verbatim). A mismatched plant runs the same rate law with a constant
-multiplier ``theta`` on individual rate terms, so the true process has
-structure no training plant had: the faults and the task prior only move the
-three lumped modifiers in ``params`` (hydrolysis eta, glucose and xylose
-uptake), and the APN's KineticNet was trained on that same rate law.
+One reaction rate or one valve behaves differently from the plant the shield
+and ``saferl`` were built on, for the whole episode. The agent is not told.
 
-``calculate_rates_mismatch`` is ``kinetics.calculate_rates_numba`` with
-``theta`` inserted and nothing else changed; at ``theta = 1`` it reproduces
-it (``tests/smoke_test.py``). The integrator is ``kinetics.integrate_rk4``
-over these rates. Re-copy both when ``kinetics.py`` is re-copied.
+``calculate_rates_mismatch`` is ``kinetics.calculate_rates_numba`` with a
+multiplier ``theta`` on single rate terms and nothing else changed; at
+``theta = 1`` both give the same result (checked by the smoke test). If you
+change one, change the other.
 
 Terms (``MISMATCH_TERMS``), each a multiplier on:
 
@@ -86,8 +82,7 @@ def mismatch_matrix(spec, n_reactors):
 
     Returns:
         Float64 array [n_reactors, N_MISMATCH_TERMS], or None when every
-        multiplier is 1 (the plant then runs ``kinetics`` itself, so the
-        nominal plant stays bit-identical to Fermentation-PPO's).
+        multiplier is 1 (the plant then runs ``kinetics`` itself).
 
     Raises:
         ValueError: On an unknown term or a multiplier that is not positive

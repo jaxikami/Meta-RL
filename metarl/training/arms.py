@@ -23,8 +23,7 @@ class ArmSpec:
                 single nominal task.
             use_context: Enable the context encoder and latent z.
             lagrangian: Enable the environment's dual multipliers (False:
-                fixed per-violation penalties, Fermentation-PPO's
-                no-Lagrangian case study).
+                fixed penalties instead).
             action_mask: Enable the structural stage mask.
             apn: Hard shield: executed actions are projected by the APN.
             blurb: One-line description.
@@ -124,7 +123,7 @@ def warm_sources(arm):
 
 
 def _train_kinetic():
-    """Generate the learned heads' data and fit KineticNet (Safe PPO's recipe).
+    """Generate the learned heads' data and fit KineticNet.
 
     A dataset without the discharge profile (from before the storage run-out
     head) is regenerated too.
@@ -142,12 +141,11 @@ def _train_kinetic():
 
 
 def _load_apn_for(spec, train_if_missing=False, quiet=False):
-    """The APN when the arm calls for one: Safe PPO's multi-head APN.
+    """The shield, for an arm that has one.
 
     Without a trained KineticNet (``policy/apn_kinetic.pth``), or with one
     that predates a learned head, it is trained first when
-    ``train_if_missing``; otherwise the APN runs its exact heads only, as
-    Safe PPO does.
+    ``train_if_missing``; otherwise the APN runs its exact heads only.
     """
     if not spec.apn:
         return None

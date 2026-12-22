@@ -133,7 +133,7 @@ def check_eval_tiers():
     """``evaluate`` runs the three tiers only (no training-grid scenario);
     tier 1 magnitudes lie past training, tier 2 is outside it; the tier
     summary counts."""
-    from metarl.env.faults import ADDITIVE_DISTURBANCES
+    from metarl.env.disturbances import ADDITIVE_DISTURBANCES
     from metarl.training.scenarios import ablation_scenarios, eval_scenarios
     env = PlantFermentationEnv()
     env.set_task(nominal_task())

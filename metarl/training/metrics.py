@@ -6,7 +6,7 @@ import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import N_REACTORS, PROD_REWARD_PER_ETH, VIOLATION_SPIKE
-from metarl.env.plant import DEPTH_GAIN
+from metarl.env.step_events import DEPTH_GAIN
 
 # Two-sided 95% t critical values by degrees of freedom.
 _T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365,

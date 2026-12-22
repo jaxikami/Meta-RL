@@ -1,24 +1,23 @@
-"""The three-reactor plant with central storage: Fermentation-PPO's environment.
+"""The simulated plant.
 
-Ported from Fermentation-PPO's ``envs/`` with only the import paths changed,
-so Safe PPO and the arms here are benchmarked on one plant
-(``tests/smoke_test.py`` steps both side by side when ../Fermentation-PPO is
-present):
+    adapter         ``PlantFermentationEnv``, the plant as the agent sees it;
+                    start here
+    config          sizes and constants, and the plant parameters that vary
+                    between episodes ("tasks")
+    layout          which number in the observation and the action is what
 
-    kinetics      Numba kinetics and RK4 integrator          (envs/kinetics.py)
-    disturbances  mid-episode faults and evaluation scenarios (envs/disturbances.py)
-    plant         ``FermentationPlant``: the plant itself     (envs/plant.py)
-    safe          ``FermentationEnv``: Lagrangian shaping     (envs/safe.py)
-    config        their constants (envs/config.py), then this project's
-                  observation offsets and task distribution
+    plant           state, observation, stage mask and the steps
+    plant_flows     what moves in one hour: feeds, discharges, stages
+    kinetics        the chemistry
+    step_events     records of one hour: flows and broken limits
+    safe            limits and what breaking them costs
 
-This project's own modules:
+    disturbances    the faults and what they do
+    faults          a number for every fault kind
+    fault_tracking  which faults have acted (training labels, alarms)
+    mismatch        plants that differ from the model
+    pomdp           realistic sensors (``PLANT_POMDP=1``)
 
-    layout        the flat observation / action layout and the stage mask
-    faults        fault kind codes, aliases and selection presets
-    mismatch      off-model rate laws and actuator characteristics
-    pomdp         the sensor model of ``PLANT_POMDP=1``
-    fault_tracking  which faults acted, the labels, alarms and probes
-    adapter       ``PlantFermentationEnv``: the environment behind the
-                  meta-RL interface (tasks, flat views, per-reactor ledger)
+The plant comes from the sister project Fermentation-PPO; the smoke test
+checks that both still behave the same.
 """

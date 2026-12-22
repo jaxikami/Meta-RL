@@ -19,13 +19,8 @@ from metarl.env.pomdp import POMDP_MODE
 STATE_DIM = N_REACTORS * REACTOR_OBS_DIM               # 84
 ACTION_DIM_PER_REACTOR = 4
 ACTION_DIM = N_REACTORS * ACTION_DIM_PER_REACTOR       # 12
-# Bumped when a channel's meaning changes at the same width, so checkpoints
-# trained on the old meaning are refused.
-# v2: the Fermentation-PPO observation (rows of 28, species observed, no lot
-# or off-gas channels).
-# v3: biorefinery POMDP (PLANT_POMDP=1; 10 unmeasured species zeroed, assay
-# age in ch 0, noisy off-gas CER in ch 11, sparse delayed noisy G/X/Cell/Eth,
-# noisy levels).
+# Stored in every checkpoint, so one trained on other channel meanings is
+# refused. 2: everything observed; 3: realistic sensors (PLANT_POMDP=1).
 OBS_LAYOUT_VERSION = 3 if POMDP_MODE else 2
 
 
@@ -65,8 +60,7 @@ FURFURAL_CHANNELS = tuple(reactor_channel(i, SPECIES_IDX["F"])
 LOT_TITER_PRIV_CHANNELS = tuple(PRIV_LOT_TITER + i for i in range(N_REACTORS))
 
 # Action values for structurally locked dimensions, matching the agent's
-# ``_default_a`` and Fermentation-PPO's default intent: tanh(-0.34657359)
-# maps to a time multiplier of exactly 1.0, and -1 maps to zero flow. One row
+# ``_default_a``: tanh(-0.34657359) maps to a time multiplier of exactly 1.0, and -1 maps to zero flow. One row
 # of four per reactor.
 DEFAULT_MASKED_ACTION = np.tile(
     np.array([np.tanh(-0.34657359), -1.0, -1.0, -1.0]), N_REACTORS)

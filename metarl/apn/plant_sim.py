@@ -28,7 +28,7 @@ from metarl.env.config import (
     get_main_reactor_config
 )
 from metarl.env.kinetics import _ETA, _PH_G_FACTOR, _PH_X_FACTOR, calculate_rates_numba, integrate_rk4
-from metarl.env.plant import DISCHARGE_CUTOFF
+from metarl.env.plant_flows import DISCHARGE_CUTOFF
 
 N_SUBSTEPS = N_INNER_STEPS
 DECISION_H = CONTROL_ACTION_INTERVAL

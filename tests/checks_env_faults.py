@@ -8,16 +8,16 @@ from metarl.env.config import (N_REACTORS, nominal_task, sample_task, S_MAX,
                                CTX_STORAGE_CAP, CTX_COOLING_CAP, SPECIES_IDX)
 from metarl.env.kinetics import integrate_rk4
 from metarl.env.layout import apply_stage_mask_np
-from metarl.env.faults import (VALID_DISTURBANCES, DISTURBANCE_KIND_INDEX,
-                               PLANT_DISTURBANCES)
+from metarl.env.faults import DISTURBANCE_KIND_INDEX
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.env.fault_tracking import ALARM_IDS
-from metarl.env.disturbances import EVAL_DISTURBANCES, FAULT_PATTERNS
+from metarl.env.disturbances import (EVAL_DISTURBANCES, FAULT_PATTERNS,
+                                     PLANT_DISTURBANCES, VALID_DISTURBANCES,
+                                     pattern_schedule)
 from metarl.training import fault_config as fault_cfg
 from metarl.training import config as cfg
 from metarl.training.tasks import (make_task_pool, resolve_reactor,
-                                   maybe_schedule_disturbance,
-                                   pattern_schedule, apply_fault_schedule)
+                                   draw_faults, apply_fault_schedule)
 from metarl.training.scenarios import eval_fault_scenarios
 from tests.helpers import (T1, TIE_EXPECTED_KINDS, _pol_idle, _pol_deliberate,
                            _pol_open_loop, _raises, _run, _ppo_modules)
@@ -245,10 +245,10 @@ def check_fault_targeting():
     # Meta-training draws: reactors spread over all three and plant-wide.
     reactors, patterns = set(), set()
     for _ in range(200):
-        d = maybe_schedule_disturbance(env, prob=1.0, rng=rng,
-                                       patterns=fault_cfg.META_FAULT_PATTERNS)
-        patterns.add(d["pattern"])
-        for k, o, _, r, end in d["schedule"]:
+        pattern, sched = draw_faults(
+            rng, env.max_steps, patterns=fault_cfg.META_FAULT_PATTERNS, prob=1.0)
+        patterns.add(pattern)
+        for k, o, _, r, end in sched:
             assert (r is None) if k in PLANT_DISTURBANCES else (r is None or 0 <= r < 3)
             assert 1 <= o < env.max_steps and (end is None or end > o)
             reactors.add(r)

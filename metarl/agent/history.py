@@ -15,8 +15,7 @@ def token_index():
     """Observation channels of each reactor's token, shape (N_REACTORS, 28).
 
     A reactor's token is its row of the environment's observation: its own
-    25 channels and the three plant-wide ones, the per-reactor input of the
-    Fermentation-PPO policy.
+    25 channels and the three plant-wide ones.
     """
     rows = [list(range(i * REACTOR_OBS_DIM, (i + 1) * REACTOR_OBS_DIM))
             for i in range(N_REACTORS)]
@@ -27,7 +26,7 @@ TOKEN_DIM = REACTOR_OBS_DIM
 
 
 class CrossReactorAttention(nn.Module):
-    """Scaled dot-product self-attention across the reactors (Fermentation-PPO).
+    """Scaled dot-product self-attention across the reactors.
 
     Each reactor attends to every reactor's history features, so it sees where
     its siblings are heading, not just their instantaneous readings. Q/K/V
@@ -69,15 +68,12 @@ class CrossReactorAttention(nn.Module):
 class ReactorHistory(nn.Module):
     """Each reactor's history, then cross-reactor attention over it.
 
-    The Fermentation-PPO policy's encoder: a reactor's token (``token_index``)
-    is embedded (Linear -> LayerNorm -> ELU, plus a learned slot for the
-    vessel's identity, which its capacity channels also carry) and folded
-    into a GRU whose
-    weights every reactor shares and whose state each keeps on its own; the
-    GRU output is layer-normalised and the reactors attend to each other's
-    (``CrossReactorAttention``). A skip embedding of the current token is
-    appended, so each reactor's feature is [history (``hidden``), now
-    (``skip``)].
+    A reactor's token (its observation row) is embedded, together with a
+    learned vector that says which vessel it is, and folded into a GRU. All
+    reactors share the GRU's weights; each keeps its own state. The reactors
+    then attend to each other's GRU output (``CrossReactorAttention``). An
+    embedding of the current token is appended, so each reactor's feature is
+    [history (``hidden``), now (``skip``)].
 
     ``step`` folds one token per reactor into the state [layers, B * N,
     hidden]; ``window`` runs causal windows of replay rows for the update.

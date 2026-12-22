@@ -10,7 +10,7 @@ from metarl.agent.common import MU_CLAMP
 
 
 class RecurrentContextEncoder(nn.Module):
-    """GRU posterior over z from the whole episode so far (VariBAD-style).
+    """GRU posterior over z from the whole episode so far.
 
     Each transition is normalised, embedded and folded into a GRU state; a
     head maps the state to a diagonal Gaussian over z. With an empty context

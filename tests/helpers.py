@@ -14,7 +14,7 @@ from metarl.env.layout import (STATE_DIM, ACTION_DIM, STORAGE_CHANNEL,
 from metarl.agent.pearl import PEARLAgent
 from metarl.training import config as cfg
 from metarl.training.rollouts import collect_rollout
-from metarl.training.tasks import maybe_schedule_disturbance
+from metarl.training.tasks import draw_faults
 
 # The repository root, and Fermentation-PPO's checkout for the parity check.
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,11 +25,16 @@ T1 = -0.34657359          # clock action of exactly 1.0x
 # Fault kinds that cost the scripted policies nothing: killed yeast regrows
 # within the batch.
 TIE_EXPECTED_KINDS = ("cell_viability",)
-PORTED_MODULES = ("kinetics", "disturbances", "plant", "safe")
-# Fermentation-PPO's safety/ package (and the validation figure from its
-# reporting/), ported into metarl/apn/.
-PORTED_APN_MODULES = ("constants", "kinetic", "apn", "adaptation", "plant_sim",
-                      "data", "train", "refiner", "validate", "validation_plots")
+# Files taken from Fermentation-PPO unchanged but for comments and imports
+# (metarl/... -> its path).
+SAME_CODE = {
+    "env/kinetics.py": "envs/kinetics.py",
+    "env/disturbances.py": "envs/disturbances.py",
+    **{f"apn/{m}.py": f"safety/{m}.py" for m in (
+        "constants", "kinetic", "apn", "adaptation", "plant_sim", "data",
+        "train", "refiner", "validate")},
+    "apn/validation_plots.py": "reporting/validation_plots.py",
+}
 
 
 def _clock(x):
@@ -145,6 +150,5 @@ def _ctx_agent(**kw):
 def _faulted_rollout(env, agent, replay, rng, patterns=None):
     """One training episode on a fresh task, with a fault drawn as in training."""
     task = sample_task(rng)
-    fault = maybe_schedule_disturbance(env, rng=rng, patterns=patterns)
-    return collect_rollout(env, agent, replay, 0, task,
-                           schedule=[] if fault is None else fault["schedule"])
+    _, faults = draw_faults(rng, env.max_steps, patterns=patterns)
+    return collect_rollout(env, agent, replay, 0, task, schedule=faults)

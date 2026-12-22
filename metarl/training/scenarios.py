@@ -1,12 +1,12 @@
 """The evaluation's task pools and scenarios."""
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.faults import ADDITIVE_DISTURBANCES
-from metarl.env.disturbances import (EVAL_DISTURBANCES, FAULT_PATTERNS,
+from metarl.env.disturbances import (ADDITIVE_DISTURBANCES, EVAL_DISTURBANCES,
+                                     FAULT_PATTERNS,
                                      EVAL_SPIKE_H, EVAL_GRADUAL_H,
-                                     EVAL_RECURRENT_WINDOWS)
+                                     EVAL_RECURRENT_WINDOWS, pattern_schedule)
 from metarl.training import fault_config as fault_cfg
-from metarl.training.tasks import make_task_pool, pattern_schedule
+from metarl.training.tasks import make_task_pool
 
 
 # The evaluation's task pools (``eval_task_pools``).

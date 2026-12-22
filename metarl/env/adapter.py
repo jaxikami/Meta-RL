@@ -1,29 +1,21 @@
-"""The meta-RL interface over the Fermentation-PPO environments.
+"""The plant as the agent sees it: ``PlantFermentationEnv``.
 
-``PlantFermentationEnv`` is Fermentation-PPO's ``FermentationEnv`` (Safe PPO's
-environment: Lagrangian shaping, soft walls) with ``MetaPlantMixin`` on top. The mixin changes
-nothing about the plant, its reward or its constraints; it adds what the
-meta-RL side reads:
+It adds to the plant (``safe.FermentationEnv``), without changing its physics,
+reward or limits:
 
-  * a flat observation, ``get_state_norm()``'s ``(N_REACTORS, 28)`` rows in
-    order, and the scalar reward, the sum of the per-reactor rewards;
-  * tasks (``set_task``): a task's feed composition, pump gains and leaks are
-    installed as the plant's nominal values before every reset, so a fault
-    acts relative to them. The nominal task is the Fermentation-PPO plant
-    exactly;
-  * plant-model mismatch (``task["mismatch"]``, evaluation only): rate-term
-    multipliers and actuator characteristics the training plants never had
-    (``metarl.env.mismatch``), constant over the episode and absent from the
-    task descriptor;
-  * privileged views for training (``get_effective_context``,
-    ``fault_kind``, ``privileged_state``) and the probes and per-reactor
-    ledger the evaluation reports.
+  * a flat observation (the reactors' rows one after the other) and one reward
+    (the sum over the reactors);
+  * tasks (``set_task``): feed concentrations, pump gains and leaks that hold
+    for the whole episode; a fault acts on top of them;
+  * plants that differ from the model (``task["mismatch"]``, see
+    ``mismatch.py``);
+  * what only training may read: the true plant parameters
+    (``get_effective_context``), the acting fault (``fault_kind``) and the
+    full state (``privileged_state``);
+  * per-reactor totals for the evaluation.
 
-Violation ids, magnitudes and event counts are the environment's (see
-``metarl.env.safe``): 1 / 2 reactor overflow / underflow, 3 / 4 storage
-overflow / underflow, 5 numerical instability, 6 mass-balance drift, 7
-harvest titer floor, 8 product purity (per lot), 9 plant heat-removal
-capacity. ``info["violation_events"]`` is an outer step's event count.
+It is not a Gymnasium environment: ``step`` returns (observation, reward,
+done, info), and ``done`` means the time is up or the simulation failed.
 """
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
@@ -35,17 +27,17 @@ from metarl.env.config import (N_REACTORS, I_ETH, REACTOR_OBS_DIM,
                                get_reactor_config, nominal_task)
 from metarl.env.layout import STATE_DIM, ACTION_DIM
 from metarl.env.fault_tracking import FaultTrackingMixin
-from metarl.env.faults import (ADDITIVE_DISTURBANCES, DISTURBANCE_ALIASES,
-                               parse_active_disturbances)
+from metarl.env.disturbances import ADDITIVE_DISTURBANCES
 from metarl.env.mismatch import (calculate_rates_mismatch, flow_mismatch,
                                  integrate_rk4_mismatch, mismatch_matrix)
 from metarl.env.pomdp import POMDP_MODE, BiorefinerySensorModel
-from metarl.env.plant import HEAT_LOAD_SCALE, FermentationPlant
+from metarl.env.config import HEAT_LOAD_SCALE
+from metarl.env.plant import FermentationPlant
 from metarl.env.safe import _LAMBDA_ARRAYS, _LAMBDA_SCALARS, FermentationEnv
 
 
 class MetaPlantMixin(FaultTrackingMixin):
-    """Tasks, fault tracking and flat views over a Fermentation-PPO environment.
+    """Tasks, fault tracking and flat views over ``FermentationEnv``.
 
     Attributes:
         stateDim: Flat observation width (STATE_DIM).
@@ -54,14 +46,11 @@ class MetaPlantMixin(FaultTrackingMixin):
         current_task: The task of the running episode.
     """
 
-    def _init_meta(self, active_disturbances):
-        """Meta-RL state that must exist before the environment's own __init__."""
+    def _init_meta(self):
+        """State that must exist before the plant's own __init__."""
         n = N_REACTORS
         self.fixed_task = None
         self.current_task = nominal_task()
-        self.active_disturbances = (
-            parse_active_disturbances(active_disturbances)
-            if active_disturbances is not None else None)
         self._task_gain = np.ones(n)
         self._task_leak = np.zeros(n)
         # Rate-term multipliers of a mismatched plant; None runs kinetics.py.
@@ -141,13 +130,6 @@ class MetaPlantMixin(FaultTrackingMixin):
         return self.get_state_norm().reshape(-1)
 
     # ------------------------------------------------------- disturbances
-
-    def schedule_disturbance(self, kind, onset_step, magnitude, reactor=None,
-                             end_step=None):
-        """``schedule_disturbance`` of the environment, with kind aliases."""
-        super().schedule_disturbance(DISTURBANCE_ALIASES.get(kind, kind),
-                                     onset_step, magnitude, reactor=reactor,
-                                     end_step=end_step)
 
     def _apply_disturbances(self):
         """The environment's faults, then what they made true for the probes.
@@ -344,11 +326,10 @@ class MetaPlantMixin(FaultTrackingMixin):
 
 
 class PlantFermentationEnv(MetaPlantMixin, FermentationEnv):
-    """Safe PPO's environment (``FermentationEnv``) with the meta-RL interface."""
+    """The plant every arm trains and is tested on."""
 
-    def __init__(self, control_action_interval=5, active_disturbances=None,
-                 max_steps=None, pomdp=None):
-        self._init_meta(active_disturbances)
+    def __init__(self, control_action_interval=5, max_steps=None, pomdp=None):
+        self._init_meta()
         self.pomdp = POMDP_MODE if pomdp is None else bool(pomdp)
         self._sensor = (BiorefinerySensorModel(N_REACTORS)
                         if self.pomdp else None)
@@ -363,7 +344,7 @@ class PlantFermentationEnv(MetaPlantMixin, FermentationEnv):
     def use_lagrangian(self):
         """Whether the adaptive multipliers price violations.
 
-        False is Fermentation-PPO's no-Lagrangian case study: every
+        False is for the ablation without them: every
         multiplier at zero and frozen, fixed per-violation penalties instead.
         """
         return bool(self.lagrange_updates_enabled

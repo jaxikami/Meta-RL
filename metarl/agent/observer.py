@@ -1,17 +1,10 @@
-"""Nominal open-loop biorefinery soft-sensor for the APN under POMDP.
+"""What the shield assumes about a partly hidden plant (``PLANT_POMDP=1``).
 
-When ``PLANT_POMDP=1``, the plant observation hides 10 chemical species and
-delays/noises the remaining 4 lab assays.  Safe PPO's ported ``MultiHeadAPN``
-and ``KineticNet`` expect a full 28-channel normalized reactor state.  This
-observer maintains an unprivileged nominal state estimate from the known
-nominal kinetics, the agent's own executed actions, exact PLC stage/credits,
-and the noisy online level sensors (never reading any privileged state or
-disturbance).
-
-On the nominal plant it tracks the true concentrations closely so both arms
-stay safe; under disturbances or plant-model mismatch its nominal model
-drifts, leaving the policy (and meta-RL's inferred latent ``z``) responsible
-for recognizing and compensating for the hidden regime.
+The shield needs every concentration, but the sensors hide or delay them. This
+estimate runs the plant's own model forward from the agent's actions and
+corrects it with the readings that are available. It uses nothing the agent
+could not know. After a fault it drifts away from the truth, because the model
+does not know about the fault.
 """
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────

@@ -9,7 +9,6 @@ import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import N_REACTORS
-from metarl.env.safe import FermentationEnv
 from metarl.agent.common import NET, device
 from metarl.training import config as cfg
 
@@ -40,7 +39,7 @@ def print_header(spec, env, agent, n_tasks, n_collect):
     obs_desc = ("biorefinery POMDP (10 unmeasured species zeroed, noisy CER & "
                 "levels, 20 h / 10 h-delayed noisy assays)"
                 if getattr(env, "pomdp", False) else "observed exactly")
-    print(f"  plant: Fermentation-PPO's {FermentationEnv.__name__}, "
+    print("  plant: "
           f"{obs_desc}; control interval "
           f"{env.control_action_interval} h")
 

@@ -7,7 +7,7 @@ import torch
 
 from metarl.env.config import PROD_REWARD_PER_ETH, VIOLATION_SPIKE
 from metarl.env.layout import STATE_DIM, ACTION_DIM
-from metarl.env.plant import DEPTH_GAIN
+from metarl.env.step_events import DEPTH_GAIN
 from metarl.agent.replay import MultiTaskReplayBuffer
 from metarl.training.arms import _build_agent
 from metarl.training.tasks import make_env, make_task_pool, resolve_reactor

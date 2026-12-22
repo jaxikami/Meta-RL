@@ -1,4 +1,4 @@
-"""Devices, shared constants and small utilities of the PEARL agent."""
+"""Network sizes, devices and small helpers of the agent."""
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import copy

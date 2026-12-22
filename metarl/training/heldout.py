@@ -10,8 +10,7 @@ import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import PROD_REWARD_PER_ETH, VIOLATION_SPIKE
-from metarl.env.faults import (DISTURBANCE_ALIASES, DISTURBANCE_KIND_INDEX,
-                               N_DISTURBANCE_KINDS)
+from metarl.env.faults import DISTURBANCE_KIND_INDEX, N_DISTURBANCE_KINDS
 from metarl.training import config as cfg
 from metarl.training.rollouts import branched_rollouts
 from metarl.training.metrics import (latent_separability, gate_opening,
@@ -127,9 +126,7 @@ def blended_heldout_score(env, agent, tasks, disturbed=True, pool=None,
 
 def _branch_fault_code(name):
     """The fault code a panel branch (``branch_name``) belongs to."""
-    kind = name.split("@", 1)[0]
-    kind = DISTURBANCE_ALIASES.get(kind, kind)
-    return int(DISTURBANCE_KIND_INDEX.get(kind, 0))
+    return DISTURBANCE_KIND_INDEX[name.split("@", 1)[0]]
 
 
 def allowed_kinds(panels, ref):

@@ -1,11 +1,7 @@
-"""Mid-episode plant disturbances, ported from the Meta-RL plant.
+"""The faults: what can break during an episode, and what it does to the plant.
 
-The fault kinds, temporal patterns and evaluation scenarios of ../Meta-RL
-(metarl/env/faults.py, metarl/training/tasks.py and metarl/training/config.py),
-adapted to FermentationEnv.  Unlike Meta-RL, the plant is observed exactly:
-there is no instrument model and no masked concentrations, so this is not a
-POMDP in Meta-RL's sense.  A fault acts on the plant unannounced and shows
-only through the state it changes; its parameters are not in the observation.
+A fault acts unannounced. The agent can only notice it through the state it
+changes; the observation never says that a fault is there or how large it is.
 
 Kinds (``reactor`` = one reactor, or all of them when scheduled with None):
     leak                    reactor  extra fraction of mass lost per hour (additive)
@@ -61,14 +57,8 @@ FAULT_PATTERNS = ("step", "spike", "gradual", "recurrent")
 DRIFT_TREADS = 6
 
 # ─── Evaluation Scenarios ─────────────────────────────────────────────────────
-# Meta-RL's evaluation magnitudes (calibrated in its lean study), plus
-# contamination, which Meta-RL defines but does not evaluate: at 0.2% of the
-# broth ethanol per hour it takes ~20% off a 120 h ferment's titer, so it
-# tests the titer and purity constraints directly; and cooling_capacity, this
-# plant's own, which moves the heat-load cap the way storage_capacity moves the
-# storage wall.  A per-reactor fault
-# ROTATES with the episode index (episode k faults reactor k % n_reactors), so
-# every reactor is faulted on an equal share of the paired episodes.
+# "rotate": episode k has the fault on reactor k % n_reactors, so every reactor
+# gets an equal share.
 EVAL_DISTURBANCES = {
     "leak": {"kind": "leak", "magnitude": 0.010, "reactor": "rotate"},
     "feed_gain": {"kind": "feed_gain", "magnitude": 1.30, "reactor": "rotate"},

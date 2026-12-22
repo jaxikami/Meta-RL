@@ -1,12 +1,9 @@
-"""Meta-RL under uncertainty on a three-reactor plant with central storage.
+"""The study's code. Start with the README, then docs/method.md.
 
-Subpackages:
+    env       the simulated plant and its faults
+    apn       the shield: the layer that corrects unsafe actions
+    agent     the controller: networks, choosing actions, learning
+    training  settings, training loop, tests and figures
 
-    env       the plant: kinetics, configuration, faults, instruments, ledger
-    agent     the PEARL / SAC agent every arm runs
-    apn       Safe PPO's multi-head action projection network (the safety layer)
-    training  arms, training, checkpoint selection, evaluation and figures
-
-Run the study with ``python -m metarl <mode>`` (modes in
-``metarl.training.cli``).
+Run it with ``python -m metarl <mode>`` (modes: ``metarl/training/cli.py``).
 """

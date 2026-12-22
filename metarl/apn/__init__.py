@@ -1,18 +1,19 @@
-"""Safe PPO's safety layer: the multi-head Action Projection Network (APN).
+"""The shield: an action projection network (APN).
 
-Fermentation-PPO's ``safety/`` package, ported with only its import paths
-changed (``tests/smoke_test.py`` checks the sources still match):
+It predicts how close an action comes to each limit and moves the action just
+enough to stay safe. docs/method.md explains it.
 
-    constants    observation layout, plant constants and head buffers
-    kinetic      KineticNet, the learned heads' per-reactor network
-    apn          the head registry and MultiHeadAPN (margins, projection, safety loss)
-    adaptation   L3: adaptive backoff and the online mass-balance residual
-    plant_sim    vectorized single-reactor plant for labelling
-    data / train / refiner / validate   the learned heads' data, training,
-                 in-training refresh and validation against the real plant
-    validation_plots   validate's figure (Fermentation-PPO's reporting/)
+    apn          ``MultiHeadAPN``: one head per limit, and the correction
+    kinetic      KineticNet, the network behind the learned heads
+    adaptation   corrections made during an episode, from alarms and errors
+    constants    limits, safety margins and file paths
+    plant_sim    a fast copy of the plant that labels training data
+    data, train  make KineticNet's training data; train it
+    refiner      keeps KineticNet up to date while an agent trains
+    validate     checks the shield against the real plant
+    validation_plots   the figure of that check
 
-Safe PPO's state estimator (``safety/estimator.py``) is not ported: it filters
-sensor noise, and this study's observation has none, so it would return the
-reading unchanged. The agent's use of the APN is in ``metarl.agent``.
+The agent uses the shield through ``metarl/agent/shield.py``. The package
+comes from the sister project Fermentation-PPO; the smoke test checks that the
+code is still the same.
 """

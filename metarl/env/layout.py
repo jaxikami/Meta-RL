@@ -52,14 +52,6 @@ PRIV_DUALS = PRIV_TIME + 1
 TIME_ACTION_DIMS = tuple(i * ACTION_DIM_PER_REACTOR for i in range(N_REACTORS))
 
 
-def reactor_action(i, k):
-    """Action index of reactor ``i``'s k-th actuator (0 clock, 1 LF, 2 C5, 3 out)."""
-    return i * ACTION_DIM_PER_REACTOR + k
-
-
-# Per reactor, the observation channels of its stage one-hot, shape (N, 5).
-STAGE_CHANNELS = np.array([[reactor_channel(i, R_STAGE + s) for s in range(5)]
-                           for i in range(N_REACTORS)], dtype=np.intp)
 # Each reactor's broth ethanol, glucose, cell and furfural channels in the
 # full 28-channel state (and in the privileged state).
 ETHANOL_CHANNELS = tuple(reactor_channel(i, I_ETH) for i in range(N_REACTORS))

@@ -51,9 +51,7 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     HELDOUT_WARMUP_EVAL_EVERY,
                                     META_ANCHOR_WEIGHT, META_ANCHOR_FAULT_FRAC,
                                     META_ANCHOR_FAULT_DIMS, GATE_LOSS_WEIGHT,
-                                    GATE_SHARPNESS, HOLD_PENALTY_WEIGHT,
-                                    HOLD_MARGIN, HOLD_GATE_TARGET,
-                                    FINETUNE_FROM, COLLECT_IN_WORKERS,
+                                    GATE_SHARPNESS, COLLECT_IN_WORKERS,
                                     SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS,
                                     EVAL_SHARED_SHIELD, SCRATCH_MIN_ITERS,
                                     META_Z_ONLY_ADAPT, META_ACTOR_Z_MEAN,
@@ -66,15 +64,14 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
 from metarl.training.arms import (arm_paths, get_arm, _build_agent,
                                   install_shared_shield, warm_sources)
 from metarl.training.early_stopping import EarlyStopper, time_budget_stop
-from metarl.training.tasks import (seed_everything, make_arm_env, make_task_pool,
-                                   corner_risk, make_corner_tasks,
-                                   MagnitudeStratifier,
+from metarl.training.tasks import (seed_everything, make_arm_env,
+                                   make_task_pool, corner_risk,
+                                   make_corner_tasks, MagnitudeStratifier,
                                    draw_mismatch, maybe_schedule_disturbance)
 from metarl.training.rollouts import collect_rollout, ingest_episode_record
 from metarl.training.heldout import (blended_heldout_score, _anchor_drift,
                                      _adapt_anchor, _anchor_kind_log,
-                                     _regressions, allowed_kinds,
-                                     masked_score)
+                                     _regressions, allowed_kinds, masked_score)
 from metarl.training.workers import RolloutPool
 from metarl.training.es import FilmES
 from metarl.training.logs import _write_log
@@ -90,7 +87,6 @@ _UPDATE_STATS = (("critic_loss", None), ("actor_loss", None), ("kl", None),
                  ("anchor_gap_nominal", float("nan")),
                  ("anchor_gap_fault", float("nan")),
                  ("gate_loss", float("nan")), ("gate_nominal", float("nan")),
-                 ("hold_loss", float("nan")), ("stall_frac", float("nan")),
                  ("gate_fault", float("nan")), ("alpha", None),
                  ("z_norm", None))
 
@@ -181,7 +177,7 @@ LOG_KEYS = ("iter", "avg_reward", "avg_violations", "critic_loss",
             "actor_loss", "kl", "aux_loss", "fault_cls_loss", "map_loss",
             "safety_loss", "anchor_loss",
             "alpha", "anchor_gap_nominal", "anchor_gap_fault",
-            "gate_loss", "gate_nominal", "gate_fault", "hold_loss", "stall_frac",
+            "gate_loss", "gate_nominal", "gate_fault",
             "z_norm", "proj_noop_frac", "proj_mean_steps",
             "heldout_iter", "heldout_violations", "heldout_reward",
             "heldout_on_spec_ethanol", "heldout_purity_rate",
@@ -334,16 +330,6 @@ def _warm_start(spec, agent, n_collect):
               f", unlabelled transitions weigh {META_ACTOR_NOMINAL_WEIGHT:g}"
               + (f"; FiLM weights decay {META_FILM_DECAY:g} toward saferl"
                  if META_Z_ONLY_ADAPT and META_FILM_DECAY > 0.0 else ""))
-    if FINETUNE_FROM and spec.use_context:
-        agent.load(FINETUNE_FROM)
-        actor_warmup = 0
-        print(f"  fine-tuning from {FINETUNE_FROM} (no actor warm-up)")
-    if HOLD_PENALTY_WEIGHT > 0.0 and spec.use_context:
-        agent.hold_penalty_weight = HOLD_PENALTY_WEIGHT
-        agent.hold_margin = HOLD_MARGIN
-        agent.hold_gate_target = HOLD_GATE_TARGET and agent.adapt_gate
-        print(f"  hold rule: penalty {HOLD_PENALTY_WEIGHT:g}, margin "
-              f"{HOLD_MARGIN:g}, gate target {agent.hold_gate_target}")
     print(f"  warm start: {src}; actor held for {actor_warmup} "
           f"iteration(s), anchor weight {anchor:g} "
           f"(x{META_ANCHOR_FAULT_FRAC:g} after a fault), adapted per fault "
@@ -661,7 +647,7 @@ def _train(arm):
     pbar = _trange(1, META_ITERATIONS + 1)
     for it in pbar:
         if spec.use_context:
-            agent.kl_lambda = META_KL_LAMBDA * (1.0 if FINETUNE_FROM else min(1.0, it / KL_ANNEAL_ITERS))
+            agent.kl_lambda = META_KL_LAMBDA * min(1.0, it / KL_ANNEAL_ITERS)
 
         stats = None
         if es_on and it > actor_warmup:

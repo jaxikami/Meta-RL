@@ -617,12 +617,3 @@ _T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365,
         20: 2.086, 21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060,
         26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045, 30: 2.042}
 PRACTICAL_MIN_REL_EFFECT = 0.01
-
-# ─── Hold rule fine-tune (privileged training signal; see agent.learning) ────
-# Penalty on opening the outlet of a batch below the harvest spec (x margin),
-# and stalls also train the gate. 0 disables. PLANT_FINETUNE_FROM resumes the
-# meta arm from that checkpoint (its saferl source stays the warm start).
-HOLD_PENALTY_WEIGHT = float(os.environ.get("PLANT_HOLD_WEIGHT", 0.0))
-HOLD_MARGIN = 0.03
-HOLD_GATE_TARGET = True
-FINETUNE_FROM = os.environ.get("PLANT_FINETUNE_FROM", "")

@@ -17,16 +17,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.config import MIN_HARVEST_TITER, TITER_SCALE
 from metarl.env.faults import N_DISTURBANCE_KINDS
-from metarl.env.layout import ETHANOL_CHANNELS, STAGE_CHANNELS, reactor_action
-from metarl.env.plant import DISCHARGE_CUTOFF
 from metarl.agent.common import device, LOG_ALPHA_MAX, ENTROPY_TERM_CLIP
 from metarl.agent.replay import WINDOW_CHUNK_LEN, _to_device, _as_long
-
-# Pre-tanh outlet command whose flow fraction (tanh + 1) / 2 is half the cutoff.
-HOLD_PRE_TANH_TARGET = float(np.arctanh(DISCHARGE_CUTOFF - 1.0))
-
 
 def window_resets(lo, hi, rows):
     """Rows at which a windowed batch's GRUs restart, from host-side indices.
@@ -148,16 +141,6 @@ class LearningMixin:
             return self.actor.history_window(obs_rows, reset, hi, hi <= lo,
                                              o, o2)
 
-    def _stall_flags(self, o, priv):
-        """[B, N] 1.0 where a reactor is unloading a batch below the harvest spec.
-
-        Reads the privileged exact titer, so it is a training-time signal only.
-        """
-        titer = priv[:, list(ETHANOL_CHANNELS)] * TITER_SCALE
-        unload = o[:, STAGE_CHANNELS[:, 3]] > 0.5
-        below = titer < MIN_HARVEST_TITER * (1.0 + self.hold_margin)
-        return (unload & below).float()
-
     def _critic_cond(self, z, ctx, priv=None):
         """The critics' conditioning vector: z [, task] [, privileged state]."""
         parts = [z]
@@ -215,8 +198,7 @@ class LearningMixin:
                 if ref is not None and p.grad is not None:
                     p.add_(ref, alpha=step)
 
-    def _anchor_terms(self, o, feat, zd, fault, gate=None, weight=None,
-                      stall=None):
+    def _anchor_terms(self, o, feat, zd, fault, gate=None, weight=None):
         """The warm-start anchor's penalty and its diagnostics.
 
         The squared gap between this actor's and the loaded policy's mean
@@ -246,8 +228,6 @@ class LearningMixin:
             kind = fault.long().clamp(0, kw.numel() - 1)
             w_gap = torch.where(flag > 0, self.anchor_fault_frac * kw[kind],
                                 torch.full_like(gap, self.anchor_weight))
-        if stall is not None:
-            w_gap = w_gap * (1.0 - stall)
         pen_gap = torch.where(flag > 0, gap_post, gap)
         penalty = ((w_gap * pen_gap).mean() if weight is None
                    else (weight * w_gap * pen_gap).sum())
@@ -301,21 +281,14 @@ class LearningMixin:
                 gate_open = self._gate_open(self.gate, b.z.detach())
                 gate_act = (torch.ones_like(gate_open) if self.train_gate_open
                             else gate_open)
-        # The hold rule reads the privileged titer: only arms that store it.
-        hold_on = self.hold_penalty_weight > 0.0 or self.hold_gate_target
-        stalled = (self._stall_flags(b.o, b.priv) if hold_on
-                   else torch.zeros(b.o.shape[0], 1, device=b.o.device))
-        stall_any = stalled.amax(dim=-1)
-
-        critic_terms = self._critic_step(b, gate_act, stall_any, step_encoder)
-        actor_terms = (self._actor_step(b, gate_act, stalled, stall_any)
+        critic_terms = self._critic_step(b, gate_act, step_encoder)
+        actor_terms = (self._actor_step(b, gate_act)
                        if train_actor else self._idle_actor_terms())
         self._polyak_update()
         self._mark_rollout_stale()
         if not want_stats:
             return {}
-        return self._update_stats(b, critic_terms, actor_terms, gate_open,
-                                  stall_any)
+        return self._update_stats(b, critic_terms, actor_terms, gate_open)
 
     def _sample_batch(self, replay, tasks, batch_size, context_size,
                       step_encoder):
@@ -412,7 +385,7 @@ class LearningMixin:
         present = (count > 0).to(ce.dtype)
         return (per_class * present).sum() / present.sum()
 
-    def _critic_step(self, b, gate_act, stall_any, step_encoder):
+    def _critic_step(self, b, gate_act, step_encoder):
         """Step the critics, history, encoder, aux head, gate and fault head.
 
         Returns:
@@ -440,10 +413,8 @@ class LearningMixin:
         aux_loss = self._aux_loss(b) if self.aux is not None else zero
         gate_loss = fault_cls_loss = zero
         if self.adapt_gate:
-            gate_target = (torch.maximum(b.fault, stall_any)
-                           if self.hold_gate_target else b.fault)
             gate_loss = F.binary_cross_entropy_with_logits(self.gate(b.mu),
-                                                           gate_target)
+                                                           b.fault)
         if self.fault_head is not None:
             fault_cls_loss = self._fault_cls_loss(b.mu, b.fault_code)
 
@@ -483,10 +454,10 @@ class LearningMixin:
         zero = torch.zeros((), device=device)
         nan = torch.full((), float("nan"), device=device)
         return {"actor_loss": nan, "alpha_loss": zero, "map_loss": zero,
-                "safety_loss": zero, "anchor_loss": zero, "hold_loss": zero,
+                "safety_loss": zero, "anchor_loss": zero,
                 "anchor_gap_nominal": nan, "anchor_gap_fault": nan}
 
-    def _actor_step(self, b, gate_act, stalled, stall_any):
+    def _actor_step(self, b, gate_act):
         """Step the actor (z detached: it does not shape inference), then alpha.
 
         The actor reads the posterior mean under ``actor_z_mean`` (as it does
@@ -523,24 +494,10 @@ class LearningMixin:
 
         if self.anchor_actor is not None and self._anchor_on:
             anchor_pen, gap_nominal, gap_fault = self._anchor_terms(
-                b.o, b.feat_d, zd, b.fault_code, gate=gate_act, weight=w_gate,
-                stall=stall_any if self.hold_penalty_weight > 0.0 else None)
+                b.o, b.feat_d, zd, b.fault_code, gate=gate_act, weight=w_gate)
             actor_loss = actor_loss + anchor_pen
             terms.update(anchor_loss=anchor_pen, anchor_gap_nominal=gap_nominal,
                          anchor_gap_fault=gap_fault)
-
-        # Hold rule: keep the outlet shut on a below-spec batch. Applied to
-        # the ungated actor so the actor itself learns it. Any discharge above
-        # DISCHARGE_CUTOFF drains (and violates every inner step), so the
-        # hinge acts on the pre-tanh mean until the command is below half the
-        # cutoff, averaged over the stalled entries only.
-        if self.hold_penalty_weight > 0.0:
-            out_dims = [reactor_action(i, 3) for i in range(stalled.shape[1])]
-            pre = self.actor(b.feat_d, zd)[0][:, out_dims]
-            excess = F.relu(pre - HOLD_PRE_TANH_TARGET)
-            hold_pen = (stalled * excess).sum() / stalled.sum().clamp(min=1.0)
-            actor_loss = actor_loss + self.hold_penalty_weight * hold_pen
-            terms["hold_loss"] = hold_pen
 
         self.actor_opt.zero_grad()
         actor_loss.backward()
@@ -571,8 +528,7 @@ class LearningMixin:
         torch._foreach_add_(tp_list, p_list, alpha=self.tau)
 
     @torch.no_grad()
-    def _update_stats(self, b, critic_terms, actor_terms, gate_open,
-                      stall_any):
+    def _update_stats(self, b, critic_terms, actor_terms, gate_open):
         """The update's scalar diagnostics."""
         nan = torch.full((), float("nan"), device=device)
         gate_nominal = gate_fault = nan
@@ -598,8 +554,6 @@ class LearningMixin:
             "map_loss": float(a["map_loss"]),
             "safety_loss": float(a["safety_loss"]),
             "anchor_loss": float(a["anchor_loss"]),
-            "hold_loss": float(a["hold_loss"]),
-            "stall_frac": float(stall_any.mean()),
             "anchor_gap_nominal": float(a["anchor_gap_nominal"]),
             "anchor_gap_fault": float(a["anchor_gap_fault"]),
             # |posterior mean|, not |sample|.

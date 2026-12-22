@@ -151,11 +151,6 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         # Lower bound on the gate in a training rollout (1.0 under
         # ``train_gate_open``); None in every other rollout.
         self.gate_floor = None
-        # Hold rule (training only): penalty weight on opening the outlet of a
-        # below-spec batch, its margin, and whether stalls also train the gate.
-        self.hold_penalty_weight = 0.0
-        self.hold_margin = 0.03
-        self.hold_gate_target = False
         # How the actor adapts (training only; ``restrict_actor_to_z`` and
         # the META_ACTOR_* settings): its update reads the posterior mean,
         # and the unlabelled transitions weigh this much in its loss.

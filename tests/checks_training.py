@@ -27,25 +27,15 @@ from metarl.training.rollouts import (rollout_deterministic, _start_episode,
                                       branched_rollouts, scenario_rollouts,
                                       collect_episode_record,
                                       ingest_episode_record)
-from metarl.training.heldout import (_regressions, tail_mean,
-                                     blended_heldout_score, violation_price)
+from metarl.training.heldout import (tail_mean, blended_heldout_score,
+                                     violation_price)
 from metarl.training.workers import RolloutPool
 from metarl.training import plots
 from metarl.env.config import PROD_REWARD_PER_ETH, VIOLATION_SPIKE
 
 
 def check_selection_logic():
-    """NO_REGRESS reads per-task gaps and tails; the stopper's gate works."""
-    ref = {"undisturbed_viol_per_task": [0.0] * 10,
-           "undisturbed_eth_per_task": [1e7] * 10,
-           "undisturbed_violations": 0.0, "undisturbed_on_spec_ethanol": 1e7,
-           "panel": {}}
-    one_task = dict(ref, undisturbed_eth_per_task=[1e7] * 9 + [0.5e7])
-    assert _regressions(one_task, ref) == []
-    two_tasks = dict(ref, undisturbed_eth_per_task=[1e7] * 8 + [0.5e7] * 2)
-    assert _regressions(two_tasks, ref) == ["undisturbed:eth"]
-    tail = dict(ref, undisturbed_viol_per_task=[0.0] * 9 + [40.0])
-    assert "undisturbed:tail" in _regressions(tail, ref)
+    """The tail mean and the stopper's feasibility gate work."""
     s = EarlyStopper(min_checks=1, patience=2, max_viol=3, max_worst_viol=12)
     assert tail_mean([0, 1, 2, 3, 4, 5, 6, 7, 8, 17]) == 12.5
     assert tail_mean([5.0]) == 5.0 and tail_mean([]) == 0.0
@@ -70,10 +60,6 @@ def check_cerl_stages():
     # fallback; meta trains on the disturbed regimes the same way.
     meta = ARMS["meta"]
     assert not stage2.multitask and meta.multitask
-    assert stage2.anchor_weight == meta.anchor_weight == 0.0
-    assert stage2.noregress == meta.noregress == "score"
-    assert train_module._noregress_mode(scratch) is None
-    assert train_module._noregress_mode(stage2) == "score"
     assert all(getattr(scratch, k) == getattr(stage2, k)
                for k in ("lagrangian", "action_mask", "apn", "apn_soft"))
     # Both stages refine the shield the evaluation shares (saferl's), so

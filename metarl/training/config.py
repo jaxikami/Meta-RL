@@ -10,7 +10,7 @@ import os
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.layout import (LOT_TITER_PRIV_CHANNELS, ETHANOL_CHANNELS,
                                GLUCOSE_CHANNELS, CELL_CHANNELS,
-                               FURFURAL_CHANNELS, ACTION_DIM)
+                               FURFURAL_CHANNELS)
 from metarl.env.pomdp import POMDP_MODE
 from metarl.env.disturbances import EVAL_ONSET
 # Re-exported for evaluate, tasks and the smoke test.
@@ -421,12 +421,11 @@ EARLY_STOP_MIN_REL_DELTA = 1e-3
 EARLY_STOP_REL_FLOOR = 1.0
 
 # ─── Checkpoint selection ────────────────────────────────────────────────────
-# Feasible: mean held-out violation EVENTS <= SELECT_MAX_VIOL and no single
-# episode above SELECT_MAX_WORST_VIOL. The lean study's 2 / 8 for one
-# reactor, scaled for three reactors and a tank (each event is one vessel or
-# the tank in one hour). A first guess: calibrate on a trained saferl.
+# Feasible: mean held-out violation EVENTS <= SELECT_MAX_VIOL and the tail
+# within SELECT_MAX_TAIL_VIOL. The lean study's 2 for one reactor, scaled for
+# three reactors and a tank (each event is one vessel or the tank in one
+# hour). A first guess: calibrate on a trained saferl.
 SELECT_MAX_VIOL = 3.0
-SELECT_MAX_WORST_VIOL = 12.0
 # The tail gate reads the mean of each gated branch's worst SELECT_TAIL_FRAC of
 # episodes, not its single worst one. A maximum climbs with the episode count,
 # and in the 810-iteration meta run single episodes (one leak task at 17)
@@ -490,7 +489,7 @@ META_CRITIC_DETACH_Z = True
 KL_ANNEAL_ITERS = 150
 META_ENCODER_LR = 5e-4
 
-# ─── Warm start, anchor and adaptation gate (the lean study's) ───────────────
+# ─── Warm start and adaptation gate (the lean study's) ───────────────────────
 META_ACTOR_WARMUP_ITERS = 300
 # An arm trained from scratch (saferl, the from-scratch ablation, meta5) does
 # not stop on a plateau before this many iterations: the floor a warm-started
@@ -503,11 +502,6 @@ META_ACTOR_WARMUP_ITERS = 300
 SCRATCH_MIN_ITERS = int(os.environ.get(
     "PLANT_SCRATCH_MIN_ITERS", META_ACTOR_WARMUP_ITERS + META_MIN_ACTOR_ITERS))
 HELDOUT_WARMUP_EVAL_EVERY = 50
-META_ANCHOR_WEIGHT = 5.0
-META_ANCHOR_FAULT_FRAC = 0.1
-# Per action dimension (12: [clock, LF, C5, out] x 3 reactors), the share of
-# the post-fault gap the anchor counts.
-META_ANCHOR_FAULT_DIMS = (1.0,) * ACTION_DIM
 GATE_LOSS_WEIGHT = 1.0
 GATE_SHARPNESS = 4.0
 GATE_INIT_BIAS = -4.0
@@ -521,16 +515,11 @@ GATE_INIT_BIAS = -4.0
 # open gate), so it learned to read the gate rather than the plant: the gate
 # opened on 85-91% of faulted training steps and stayed shut on the held-out
 # ones. Opening it on the privileged fault flag alone leaked that flag the
-# same way. With the actor acting everywhere the actions carry neither, and
-# the anchor holds it on saferl's policy before a fault.
+# same way. With the actor acting everywhere the actions carry neither.
 META_TRAIN_GATE_OPEN = True
 # Class-balanced fault-kind classifier on z (privileged target, training
 # only), giving the encoder a gradient per kind; 0 disables it.
 META_FAULT_CLS_WEIGHT = 1.0
-META_ANCHOR_UP = 2.0
-META_ANCHOR_DOWN = 0.85
-META_ANCHOR_MIN = 0.5
-META_ANCHOR_MAX = 50.0
 META_EXPLORE_NOISE_BETA = 1.0
 # How a warm-started context arm's actor may adapt. Through fair5 (Dec 2026)
 # the whole trunk trained on the frozen history features, which already carry
@@ -602,14 +591,6 @@ META_ES_PAIRS = 4
 META_ES_NOMINAL_KEEP = 0.3
 # ES iterations after the warm-up (a run's cap; early stopping may end it).
 META_ES_ITERS = 400
-
-# ─── No-regression selection (warm-started arms) ─────────────────────────────
-NO_REGRESS_ETH_REL = 0.04
-NO_REGRESS_VIOL_ABS = 0.4
-NO_REGRESS_VIOL_REL = 0.15
-NO_REGRESS_TAIL_REL = 0.5
-NO_REGRESS_ETH_REL_CLEAN = 0.01
-NO_REGRESS_CLEAN_VIOL = 0.1
 
 _T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365,
         8: 2.306, 9: 2.262, 10: 2.228, 11: 2.201, 12: 2.179, 13: 2.160,

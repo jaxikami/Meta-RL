@@ -1,7 +1,7 @@
 """Training meta5 and meta5u: metarl's meta arm, from scratch.
 
 metarl's loop (``metarl.training.train._train``) less everything the warm
-start brings (actor warm-up, anchor, gate, no-regression reference). The two
+start brings (actor warm-up, gate, reference score). The two
 arms differ only in what training tells them:
 
     meta5    every training episode carries the known change, its magnitude

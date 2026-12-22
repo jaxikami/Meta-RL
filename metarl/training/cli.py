@@ -18,8 +18,8 @@ exact heads for the mass balances and the titer floor, learned heads for
 purity and the plant heat load, its L3 adaptation and its safety gradient.
 Faults that hide from the observation remain for meta to adapt to. The plant is Fermentation-PPO's (``metarl.env``), and both arms run
 on Safe PPO's environment. ``meta`` starts from saferl's trained policy,
-acts through it until its adaptation gate opens, and its checkpoint must be
-no worse than saferl on any held-out branch (``NO_REGRESS_*``).
+acts through it until its adaptation gate opens, and falls back to it unless
+a check beats saferl's held-out score.
 
 Every table reports violations AND on-spec ethanol, and verdicts require both
 axes.
@@ -59,8 +59,8 @@ from metarl.env.config import (MIN_HARVEST_TITER, MIN_PRODUCT_TITER,
 from metarl.env.pomdp import POMDP_MODE
 from metarl.apn.constants import KINETIC_PATH
 from metarl.agent.common import LATENT_DIM
-from metarl.training.config import (MODE, SEED, USE_FILM, AUX_MODE,
-                                    POLICY_DIR, LOG_DIR)
+from metarl.training.config import (MODE, SEED, USE_FILM, AUX_MODE, POLICY_DIR,
+                                    LOG_DIR)
 from metarl.training.arms import ARMS, ARM_ORDER
 from metarl.training.train import train_with_sources
 from metarl.training.evaluate import evaluate

@@ -8,25 +8,24 @@ from metarl.env.layout import PRIVILEGED_STATE_DIM
 from metarl.agent.common import device
 from metarl.agent.pearl import PEARLAgent
 from metarl.training.config import (APN_DATA_WORKERS, APN_PENALTY_WEIGHT,
-                                    APN_SAFETY_GRAD_WEIGHT,
-                                    APN_ADAPTATION, SEED, NORMALIZE_REWARDS,
-                                    REWARD_SCALE, USE_FILM,
-                                    AUX_MODE, AUX_WEIGHT, AUX_SAMPLE_FRAC,
-                                    META_AUX_STATE_TARGETS, NET_ACTOR_HIDDEN,
-                                    NET_CRITIC_HIDDEN, NET_CRITIC_TOKEN_HIDDEN,
-                                    NET_MIXER_LAYERS, NET_MIXER_HEADS,
-                                    NET_HISTORY_HIDDEN, NET_HISTORY_LAYERS,
-                                    NET_HISTORY_ATTN_DIM,
+                                    APN_SAFETY_GRAD_WEIGHT, APN_ADAPTATION,
+                                    SEED, NORMALIZE_REWARDS, REWARD_SCALE,
+                                    USE_FILM, AUX_MODE, AUX_WEIGHT,
+                                    AUX_SAMPLE_FRAC, META_AUX_STATE_TARGETS,
+                                    NET_ACTOR_HIDDEN, NET_CRITIC_HIDDEN,
+                                    NET_CRITIC_TOKEN_HIDDEN, NET_MIXER_LAYERS,
+                                    NET_MIXER_HEADS, NET_HISTORY_HIDDEN,
+                                    NET_HISTORY_LAYERS, NET_HISTORY_ATTN_DIM,
                                     NET_HISTORY_ATTN_HEADS, NET_HISTORY_SKIP,
                                     NET_DEPTH, NET_LAYER_NORM, NET_RESIDUAL,
                                     NET_OBS_NORM, NET_ENCODER_LAYER_NORM,
                                     NET_ENCODER_HIDDEN, NET_WEIGHT_DECAY,
-                                    NET_HEAD_HIDDEN,
-                                    POLICY_DIR, ALPHA_MIN, META_KL_LAMBDA,
-                                    META_ENCODER_LR, GATE_LOSS_WEIGHT,
-                                    GATE_SHARPNESS, GATE_INIT_BIAS,
-                                    META_EXPLORE_NOISE_BETA,
-                                    META_TRAIN_GATE_OPEN, META_FAULT_CLS_WEIGHT,
+                                    NET_HEAD_HIDDEN, POLICY_DIR, ALPHA_MIN,
+                                    META_KL_LAMBDA, META_ENCODER_LR,
+                                    GATE_LOSS_WEIGHT, GATE_SHARPNESS,
+                                    GATE_INIT_BIAS, META_EXPLORE_NOISE_BETA,
+                                    META_TRAIN_GATE_OPEN,
+                                    META_FAULT_CLS_WEIGHT,
                                     META_ENCODER_UPDATE_EVERY,
                                     META_CRITIC_DETACH_Z, EVAL_CHECKPOINT,
                                     EVAL_SHARED_SHIELD)
@@ -36,8 +35,7 @@ class ArmSpec:
     """Static configuration for one trained arm (see the lean study's)."""
 
     def __init__(self, name, label, multitask, use_context, lagrangian,
-                 action_mask, apn, blurb, apn_soft=False, warm_start=None,
-                 anchor_weight=None, noregress="branch"):
+                 action_mask, apn, blurb, apn_soft=False, warm_start=None):
         """Record one arm's configuration.
 
         Args:
@@ -55,15 +53,9 @@ class ArmSpec:
             apn_soft: Soft shield: the APN's safety gradient and mapping
                 penalty only, never projected.
             warm_start: Key of an arm whose trained checkpoint this arm starts
-                from; it is then anchored to that policy, selected against it
-                (NO_REGRESS_*) and, with context, gated (GATE_*).
-            anchor_weight: Pre-fault anchor weight; None: META_ANCHOR_WEIGHT.
-            noregress: How a warm-started arm is held to its source.
-                "branch": no held-out branch may regress (NO_REGRESS_*), and
-                the anchor adapts per fault kind. "score": only the smoothed
-                held-out score must beat the source's, and the source's own
-                weights are the fallback (the crash guard of an arm trained
-                freely, without the anchor).
+                from. Its smoothed held-out score must beat the source's,
+                whose own weights are the fallback (a crash guard), and with
+                context it is gated (GATE_*).
         """
         self.name = name
         self.label = label
@@ -74,11 +66,6 @@ class ArmSpec:
         self.apn = bool(apn)
         self.apn_soft = bool(apn_soft)
         self.warm_start = warm_start
-        self.anchor_weight = anchor_weight
-        if noregress not in ("branch", "score"):
-            raise ValueError(f"noregress must be 'branch' or 'score', got "
-                             f"{noregress!r}")
-        self.noregress = noregress
         self.blurb = blurb
 
     def summary(self):
@@ -91,10 +78,6 @@ class ArmSpec:
             s += " apn_soft=on"
         if self.warm_start:
             s += f" warm={self.warm_start}"
-        if self.anchor_weight is not None:
-            s += f" anchor={self.anchor_weight:g}"
-        if self.warm_start and self.noregress != "branch":
-            s += f" noregress={self.noregress}"
         return s
 
 
@@ -109,7 +92,7 @@ class ArmSpec:
 # agent and is compared against it.
 #
 # Stage 2 trains on the nominal regime with no anchor, selected on the
-# held-out score with stage 1 as the fallback (``noregress="score"``). Until
+# held-out score with stage 1 as the fallback. Until
 # Dec 2026 it trained under the anchor and per-branch no-regression, and a
 # run trained on from it without them on one leak scenario (Rorqual, Dec 9)
 # beat it by +6.7% Pi on the undisturbed tasks: the anchored stage was
@@ -117,7 +100,7 @@ class ArmSpec:
 # instead (fair3, Dec 10) made it worse at once: on ~7 violations per
 # training episode the single policy turned cautious (undisturbed on-spec
 # ethanol 7.07 -> 6.17e7 within 20 iterations of the actor's release) and
-# never beat stage 1. meta drops the anchor too.
+# never beat stage 1. meta runs without the anchor too.
 ARMS = {
     "saferl_scratch": ArmSpec(
         "saferl_scratch", "SAFERL_SCRATCH", multitask=False,
@@ -128,14 +111,14 @@ ARMS = {
     "saferl": ArmSpec(
         "saferl", "SAFERL", multitask=False, use_context=False,
         lagrangian=True, action_mask=True, apn=True, apn_soft=False,
-        warm_start="saferl_scratch", anchor_weight=0.0, noregress="score",
+        warm_start="saferl_scratch",
         blurb="constrained RL on the nominal regime: duals + stage mask + "
               "action projection (stage 2: trained on freely from stage "
               "1's best)"),
     "meta": ArmSpec(
         "meta", "META", multitask=True, use_context=True,
         lagrangian=True, action_mask=True, apn=True, apn_soft=False,
-        warm_start="saferl", anchor_weight=0.0, noregress="score",
+        warm_start="saferl",
         blurb="meta-RL across fresh disturbed regimes: duals + stage mask + "
               "action projection + latent task inference, from saferl's "
               "policy, which acts until the latent detects a fault"),

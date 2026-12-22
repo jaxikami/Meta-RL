@@ -16,7 +16,7 @@ if __name__ not in ARM_MODULES:
 
 def _spec(name, blurb):
     # meta's switches less the warm start: there is no saferl here, so no
-    # anchor, L2-SP decay, adaptation gate or no-regression selection either.
+    # L2-SP decay, adaptation gate or fallback to a source either.
     # The two arms differ only in their training episodes (KNOWS_CHANGE).
     return ArmSpec(name, name.upper(), multitask=True, use_context=True,
                    lagrangian=True, action_mask=True, apn=True, apn_soft=False,

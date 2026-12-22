@@ -1,8 +1,7 @@
-"""Held-out checks: scoring, no-regression and anchor adaptation.
+"""Held-out checks: scoring, and which fault kinds the gate may open for.
 
 The blended held-out score that checkpoint selection and early stopping read,
-the no-regression comparison against a warm-start source and the
-per-fault-kind anchor adaptation. The checks run in ``workers.RolloutPool``
+and the per-kind comparison with a warm-start source. The checks run in ``workers.RolloutPool``
 when one is passed.
 """
 
@@ -12,17 +11,10 @@ import numpy as np
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import PROD_REWARD_PER_ETH, VIOLATION_SPIKE
 from metarl.env.faults import (DISTURBANCE_ALIASES, DISTURBANCE_KIND_INDEX,
-                               DISTURBANCE_INDEX_MAP, N_DISTURBANCE_KINDS)
-from metarl.training.config import (SELECT_MAX_WORST_VIOL, SELECT_VIOL_WEIGHT,
-                                    SELECT_TAIL_FRAC,
+                               N_DISTURBANCE_KINDS)
+from metarl.training.config import (SELECT_VIOL_WEIGHT, SELECT_TAIL_FRAC,
                                     GATE_FAULT_KINDS, HELDOUT_DISTURBANCES,
-                                    HELDOUT_DISTURB_WEIGHT, META_ANCHOR_UP,
-                                    META_ANCHOR_DOWN, META_ANCHOR_MIN,
-                                    META_ANCHOR_MAX, NO_REGRESS_ETH_REL,
-                                    NO_REGRESS_VIOL_ABS, NO_REGRESS_VIOL_REL,
-                                    NO_REGRESS_TAIL_REL,
-                                    NO_REGRESS_ETH_REL_CLEAN,
-                                    NO_REGRESS_CLEAN_VIOL)
+                                    HELDOUT_DISTURB_WEIGHT)
 from metarl.training.rollouts import branched_rollouts
 from metarl.training.metrics import (latent_separability, gate_opening,
                                      _finite_mean)
@@ -135,16 +127,9 @@ def blended_heldout_score(env, agent, tasks, z_mode="mean", disturbed=True,
     return out
 
 
-def _gap_without_worst_task(gaps):
-    """Mean per-task gap with the largest one left out."""
-    g = np.sort(np.asarray(gaps, dtype=float))
-    return float(g[:-1].mean()) if g.size > 1 else float(g.sum())
-
-
-def _branch_fault_code(cause):
-    """The fault code a NO_REGRESS cause or branch name belongs to (0: undisturbed)."""
-    branch = cause.rsplit(":", 1)[0] if ":" in cause else cause
-    kind = branch.split("@", 1)[0]
+def _branch_fault_code(name):
+    """The fault code a panel branch (``branch_name``) belongs to."""
+    kind = name.split("@", 1)[0]
     kind = DISTURBANCE_ALIASES.get(kind, kind)
     return int(DISTURBANCE_KIND_INDEX.get(kind, 0))
 
@@ -187,78 +172,3 @@ def masked_score(ho, ref, allow):
         for n, p in panel.items()]))
     w = HELDOUT_DISTURB_WEIGHT
     return (1.0 - w) * ho["undisturbed_score"] + w * d
-
-
-def _anchor_drift(regress, loaded_misses):
-    """The NO_REGRESS causes of one check that move the anchor weights.
-
-    Drift is a regression the loaded policy did not have at the first check;
-    ``:tail`` causes reject a check but never ratchet its kind's anchor.
-    """
-    return [c for c in regress
-            if c not in loaded_misses
-            and not c.endswith(":tail")
-            and not (c.endswith(":eth")
-                     and ({c[:-4] + ":viol", c[:-4] + ":tail"}
-                          & set(loaded_misses)))]
-
-
-def _adapt_anchor(agent, drift):
-    """Move the anchor weights after a held-out check, per fault kind."""
-    def moved(w, hit):
-        return float(np.clip(w * (META_ANCHOR_UP if hit else META_ANCHOR_DOWN),
-                             META_ANCHOR_MIN, META_ANCHOR_MAX))
-    hit = {_branch_fault_code(c) for c in drift}
-    kinds = agent.anchor_kind_weights_np()
-    agent.set_anchor_weights(
-        pre=moved(agent.anchor_weight, 0 in hit),
-        kinds=[moved(float(w), k in hit) for k, w in enumerate(kinds)])
-
-
-def _anchor_kind_log(agent):
-    """The per-kind post-fault anchor weights, keyed by fault kind name."""
-    w = agent.anchor_kind_weights_np()
-    return {name: float(w[code]) for code, name in DISTURBANCE_INDEX_MAP.items()}
-
-
-def _regressions(ho, ref):
-    """Held-out branches on which a check is worse than a reference check.
-
-    Task by task, with the NO_REGRESS_* tolerances (``viol`` / ``eth``
-    worst task left out, ``tail`` any single task); see the lean study.
-
-    Returns:
-        List of ``"branch:axis"`` strings, empty when nothing regresses.
-    """
-    def branches(s):
-        yield ("undisturbed",
-               s.get("undisturbed_viol_per_task", [s["undisturbed_violations"]]),
-               s.get("undisturbed_eth_per_task",
-                     [s["undisturbed_on_spec_ethanol"]]))
-        for name, p in s.get("panel", {}).items():
-            yield (name, p.get("viol_per_task", [p["violations"]]),
-                   p.get("eth_per_task", [p["on_spec_ethanol"]]))
-
-    have = {name: (v, e) for name, v, e in branches(ho)}
-    out = []
-    for name, v_ref, e_ref in branches(ref):
-        if name not in have:
-            continue
-        v, e = (np.asarray(x, dtype=float) for x in have[name])
-        v_ref, e_ref = (np.asarray(x, dtype=float) for x in (v_ref, e_ref))
-        if v.shape != v_ref.shape or e.shape != e_ref.shape:
-            raise ValueError(f"NO_REGRESS: branch {name} was scored on "
-                             f"{v.size} tasks here and {v_ref.size} in the "
-                             f"reference")
-        tol_v = max(NO_REGRESS_VIOL_ABS, NO_REGRESS_VIOL_REL * v_ref.mean())
-        if _gap_without_worst_task(v - v_ref) > tol_v:
-            out.append(f"{name}:viol")
-        tail = np.maximum(SELECT_MAX_WORST_VIOL, NO_REGRESS_TAIL_REL * v_ref)
-        if np.any(v - v_ref > tail):
-            out.append(f"{name}:tail")
-        tol_e = (NO_REGRESS_ETH_REL_CLEAN
-                 if v_ref.mean() <= NO_REGRESS_CLEAN_VIOL
-                 else NO_REGRESS_ETH_REL)
-        if _gap_without_worst_task(e_ref - e) > tol_e * e_ref.mean():
-            out.append(f"{name}:eth")
-    return out

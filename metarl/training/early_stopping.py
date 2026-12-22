@@ -76,16 +76,14 @@ class EarlyStopper:
         filled = min(width, round(width * self.plateau_count / self.patience))
         return f"[{'#' * filled}{'-' * (width - filled)}]{self.plateau_count}/{self.patience}"
 
-    def should_stop(self, it, reward, violations, viol_worst, score,
-                    extra_ok=True):
+    def should_stop(self, it, reward, violations, viol_worst, score):
         """Record one check and decide whether to stop; returns (stop, reason)."""
         self.n_checks += 1
         self._recent_reward.append(float(reward))
         reward = float(np.mean(self._recent_reward))
         self.min_viol = min(self.min_viol, violations)
         feasible = (violations <= self.max_viol
-                    and viol_worst <= self.max_worst_viol
-                    and bool(extra_ok))
+                    and viol_worst <= self.max_worst_viol)
         if feasible and not self.feasible_seen:
             self.feasible_seen = True
         if self.feasible_seen:

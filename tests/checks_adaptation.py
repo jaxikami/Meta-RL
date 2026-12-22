@@ -14,7 +14,6 @@ from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.common import device
 from metarl.agent.replay import MultiTaskReplayBuffer
 from metarl.agent.pearl import PEARLAgent
-from metarl.training.config import META_ANCHOR_FAULT_DIMS
 from metarl.training.rollouts import collect_rollout, rollout_deterministic
 from metarl.training.heldout import (violation_price, allowed_kinds,
                                      masked_score)
@@ -51,10 +50,8 @@ def check_warm_start_and_gate():
     with tempfile.TemporaryDirectory() as d:
         src, path = _saved_source(d)
         agent = _ctx_agent(adapt_gate=True)
-        agent.warm_start_from(path, anchor_weight=1.0, decay_to_source=True,
-                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.warm_start_from(path, decay_to_source=True)
         agent.freeze_obs_norm()
-        assert agent.anchor_actor is agent.base_actor
         obs = torch.rand(16, STATE_DIM, device=device)
         act = torch.rand(16, ACTION_DIM, device=device) * 2 - 1
         z0 = torch.zeros(16, src._z_dim, device=device)
@@ -105,7 +102,7 @@ def check_warm_start_and_gate():
         assert np.allclose(raw[0.0], base_a, atol=1e-5)
         assert np.allclose(raw[1.0], actor_a, atol=1e-5)
         assert np.allclose(raw[0.25], base_a + 0.25 * (actor_a - base_a), atol=1e-5)
-        # Held actor, then the anchored and gated update.
+        # Held actor, then the gated update.
         replay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
                                        priv_dim=PRIVILEGED_STATE_DIM)
         rng = np.random.default_rng(0)
@@ -124,7 +121,7 @@ def check_warm_start_and_gate():
         # a deterministic rollout acts through the learned gate.
         teach = _ctx_agent(adapt_gate=True, train_gate_open=True,
                            fault_cls_weight=1.0, encoder_update_every=3)
-        teach.warm_start_from(path, anchor_weight=1.0)
+        teach.warm_start_from(path)
         seen = []
         act_fn = teach.select_action
 
@@ -203,8 +200,7 @@ def check_warm_start_without_duals():
     with tempfile.TemporaryDirectory() as d:
         src, path = _saved_source(d, priv_dim=old)
         agent = _ctx_agent(adapt_gate=True)
-        agent.warm_start_from(path, anchor_weight=0.0, decay_to_source=True,
-                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.warm_start_from(path, decay_to_source=True)
         agent.freeze_obs_norm()
         obs = torch.rand(16, STATE_DIM, device=device)
         act = torch.rand(16, ACTION_DIM, device=device) * 2 - 1
@@ -236,8 +232,7 @@ def check_z_only_actor():
     with tempfile.TemporaryDirectory() as d:
         src, path = _saved_source(d)
         agent = _ctx_agent(adapt_gate=True, train_gate_open=True)
-        agent.warm_start_from(path, anchor_weight=0.0, decay_to_source=True,
-                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.warm_start_from(path, decay_to_source=True)
         agent.freeze_obs_norm()
         n_free = agent.restrict_actor_to_z()
         free = {n for n, p in agent.actor.named_parameters() if p.requires_grad}
@@ -287,8 +282,7 @@ def check_film_decay_and_kind_gate():
     with tempfile.TemporaryDirectory() as d:
         _, path = _saved_source(d)
         agent = _ctx_agent(adapt_gate=True, fault_cls_weight=1.0)
-        agent.warm_start_from(path, anchor_weight=0.0, decay_to_source=True,
-                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.warm_start_from(path, decay_to_source=True)
         agent.freeze_obs_norm()
         agent.restrict_actor_to_z(film_decay=1.0)
         film = [p for n, p in agent.actor.named_parameters()
@@ -369,8 +363,7 @@ def check_film_es():
     with tempfile.TemporaryDirectory() as d:
         _, path = _saved_source(d)
         agent = _ctx_agent(adapt_gate=True, fault_cls_weight=1.0)
-        agent.warm_start_from(path, anchor_weight=0.0, decay_to_source=True,
-                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.warm_start_from(path, decay_to_source=True)
         agent.freeze_obs_norm()
         agent.gate_override = 1.0
         task = sample_task(np.random.default_rng(4))

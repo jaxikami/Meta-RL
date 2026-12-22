@@ -3,7 +3,7 @@
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
@@ -49,15 +49,14 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     META_KL_LAMBDA, KL_ANNEAL_ITERS,
                                     META_ACTOR_WARMUP_ITERS,
                                     HELDOUT_WARMUP_EVAL_EVERY,
-                                    META_ANCHOR_WEIGHT, META_ANCHOR_FAULT_FRAC,
-                                    META_ANCHOR_FAULT_DIMS, GATE_LOSS_WEIGHT,
-                                    GATE_SHARPNESS, COLLECT_IN_WORKERS,
-                                    SELECT_SMOOTH_CHECKS, META_MIN_ACTOR_ITERS,
-                                    EVAL_SHARED_SHIELD, SCRATCH_MIN_ITERS,
-                                    META_Z_ONLY_ADAPT, META_ACTOR_Z_MEAN,
-                                    META_FILM_DECAY, META_GATE_BY_KIND,
-                                    META_ACTOR_ES, META_ES_SUBSPACE,
-                                    META_ES_SIGMA, META_ES_LR, META_ES_DECAY,
+                                    GATE_LOSS_WEIGHT, GATE_SHARPNESS,
+                                    COLLECT_IN_WORKERS, SELECT_SMOOTH_CHECKS,
+                                    META_MIN_ACTOR_ITERS, EVAL_SHARED_SHIELD,
+                                    SCRATCH_MIN_ITERS, META_Z_ONLY_ADAPT,
+                                    META_ACTOR_Z_MEAN, META_FILM_DECAY,
+                                    META_GATE_BY_KIND, META_ACTOR_ES,
+                                    META_ES_SUBSPACE, META_ES_SIGMA,
+                                    META_ES_LR, META_ES_DECAY,
                                     META_ES_SCENARIOS, META_ES_PAIRS,
                                     META_ES_NOMINAL_KEEP, META_ES_ITERS,
                                     META_ACTOR_NOMINAL_WEIGHT)
@@ -69,9 +68,8 @@ from metarl.training.tasks import (seed_everything, make_arm_env,
                                    make_corner_tasks, MagnitudeStratifier,
                                    draw_mismatch, maybe_schedule_disturbance)
 from metarl.training.rollouts import collect_rollout, ingest_episode_record
-from metarl.training.heldout import (blended_heldout_score, _anchor_drift,
-                                     _adapt_anchor, _anchor_kind_log,
-                                     _regressions, allowed_kinds, masked_score)
+from metarl.training.heldout import (blended_heldout_score, allowed_kinds,
+                                     masked_score)
 from metarl.training.workers import RolloutPool
 from metarl.training.es import FilmES
 from metarl.training.logs import _write_log
@@ -83,9 +81,6 @@ from metarl.training.plots import plot_training_curves
 _UPDATE_STATS = (("critic_loss", None), ("actor_loss", None), ("kl", None),
                  ("aux_loss", None), ("fault_cls_loss", 0.0),
                  ("map_loss", 0.0), ("safety_loss", 0.0),
-                 ("anchor_loss", 0.0),
-                 ("anchor_gap_nominal", float("nan")),
-                 ("anchor_gap_fault", float("nan")),
                  ("gate_loss", float("nan")), ("gate_nominal", float("nan")),
                  ("gate_fault", float("nan")), ("alpha", None),
                  ("z_norm", None))
@@ -175,9 +170,7 @@ class _Collector:
 
 LOG_KEYS = ("iter", "avg_reward", "avg_violations", "critic_loss",
             "actor_loss", "kl", "aux_loss", "fault_cls_loss", "map_loss",
-            "safety_loss", "anchor_loss",
-            "alpha", "anchor_gap_nominal", "anchor_gap_fault",
-            "gate_loss", "gate_nominal", "gate_fault",
+            "safety_loss", "alpha", "gate_loss", "gate_nominal", "gate_fault",
             "z_norm", "proj_noop_frac", "proj_mean_steps",
             "heldout_iter", "heldout_violations", "heldout_reward",
             "heldout_on_spec_ethanol", "heldout_purity_rate",
@@ -191,8 +184,7 @@ LOG_KEYS = ("iter", "avg_reward", "avg_violations", "critic_loss",
             "heldout_disturbed_viol_worst",
             "heldout_gate_violations", "heldout_gate_viol_worst",
             "heldout_gate_viol_tail", "heldout_panel", "heldout_undisturbed_per_task",
-            "heldout_regressions", "heldout_anchor_weight",
-            "heldout_anchor_kind_weights", "heldout_gate_late",
+            "heldout_gate_late",
             "heldout_score_smoothed", "heldout_gate_kinds",
             "heldout_confirmed", "es_stats")
 
@@ -218,28 +210,21 @@ class _Selection:
     worst: float = float("inf")
     feasible: bool = False
     tail_rejects: int = 0
-    regress_rejects: int = 0
-    regress_causes: dict = field(default_factory=dict)
 
-    def consider(self, ho, regress, it):
+    def consider(self, ho, it):
         """Judge one held-out check; True when it is the new best.
 
         A check is feasible when its gated mean and tail (worst
-        SELECT_TAIL_FRAC of episodes) violations pass and it regresses
-        nowhere. The best is the highest-scoring
-        feasible check, or, before any check was feasible, the one with the
+        SELECT_TAIL_FRAC of episodes) violations pass. The best is the
+        highest-scoring feasible check, or, before any check was feasible, the one with the
         fewest gated violations.
         """
         gate_v, gate_w = ho["gate_violations"], ho["gate_viol_tail"]
         mean_ok = gate_v <= SELECT_MAX_VIOL
         tail_ok = gate_w <= SELECT_MAX_TAIL_VIOL
-        feasible = mean_ok and tail_ok and not regress
+        feasible = mean_ok and tail_ok
         if mean_ok and not tail_ok:
             self.tail_rejects += 1
-        if mean_ok and tail_ok and regress:
-            self.regress_rejects += 1
-            for cause in regress:
-                self.regress_causes[cause] = self.regress_causes.get(cause, 0) + 1
         if feasible:
             better = (not self.feasible) or ho["score"] > self.score
         else:
@@ -305,13 +290,8 @@ def _warm_start(spec, agent, n_collect):
             f"{spec.warm_start} first ('all' trains it before "
             f"{spec.name}), or set warm_start=None in "
             f"ARMS['{spec.name}'].")
-    anchor = (META_ANCHOR_WEIGHT if spec.anchor_weight is None
-              else spec.anchor_weight)
     try:
-        agent.warm_start_from(src, anchor_weight=anchor,
-                              anchor_fault_frac=META_ANCHOR_FAULT_FRAC,
-                              decay_to_source=True,
-                              anchor_fault_dims=META_ANCHOR_FAULT_DIMS)
+        agent.warm_start_from(src, decay_to_source=True)
     except ValueError as exc:
         raise SystemExit(
             f"[{label}] {exc} Run `python -m metarl "
@@ -331,12 +311,8 @@ def _warm_start(spec, agent, n_collect):
               + (f"; FiLM weights decay {META_FILM_DECAY:g} toward saferl"
                  if META_Z_ONLY_ADAPT and META_FILM_DECAY > 0.0 else ""))
     print(f"  warm start: {src}; actor held for {actor_warmup} "
-          f"iteration(s), anchor weight {anchor:g} "
-          f"(x{META_ANCHOR_FAULT_FRAC:g} after a fault), adapted per fault "
-          f"kind; no-regression selection "
-          + {"branch": "on (every branch)",
-             "score": "on the held-out score (source as fallback)"}[
-              spec.noregress])
+          f"iteration(s); selected above the source's held-out score (source "
+          f"as fallback)")
     print(f"  adapting actor: weight decay toward {spec.warm_start}; "
           f"exploration noise "
           + ("white" if agent.explore_noise_beta == 0.0 else
@@ -366,8 +342,8 @@ def _training_shield(spec, agent):
     for 1,620 iterations: at its selected check the gate was shut (0.02) on
     the undisturbed tasks, so saferl's actor acted, yet it scored 1.25
     violations and 7.19e7 on-spec ethanol there against saferl's 2.94 and
-    7.09e7. Selection, early stopping and the no-regression gate were ranking
-    the refined shield, which the evaluation then swapped out.
+    7.09e7. Selection and early stopping were ranking the refined shield,
+    which the evaluation then swapped out.
     """
     path = install_shared_shield(agent, spec)
     if path is None:
@@ -377,12 +353,12 @@ def _training_shield(spec, agent):
           f"fixed (the evaluation's shared shield)")
 
 
-def _noregress_reference(spec, env, src, heldout):
-    """The warm-start source's held-out score, as it runs, for no-regression."""
+def _source_score(spec, env, src, heldout):
+    """The warm-start source's held-out result, as it runs."""
     src_spec = get_arm(spec.warm_start)
     ref_agent = _build_agent(env, src_spec)
     ref_agent.load(src)
-    print(f"  scoring the no-regression reference ({src_spec.name}, "
+    print(f"  scoring the reference ({src_spec.name}, "
           f"apn={'on' if src_spec.apn else 'off'}) ...")
     ref = blended_heldout_score(env, ref_agent, heldout, z_mode=HELDOUT_Z_MODE,
                                 disturbed=spec.multitask)
@@ -397,7 +373,7 @@ def _noregress_reference(spec, env, src, heldout):
 def _gate_skip(spec, ref_score):
     """Panel checks the source itself fails the absolute gate on.
 
-    Those are judged against the source by NO_REGRESS instead.
+    The absolute gate leaves those out of a check's gated violations.
     """
     skip = set()
     if ref_score is None:
@@ -412,7 +388,7 @@ def _gate_skip(spec, ref_score):
               + ", ".join(f"{n} ({ref_score['panel'][n]['violations']:.1f}"
                           f" mean, {ref_score['panel'][n]['viol_tail']:.1f}"
                           f" tail)" for n in sorted(skip))
-              + "; judged there against it by NO_REGRESS instead")
+              + "; not gated there")
     return skip
 
 
@@ -466,7 +442,7 @@ def _early_stopper():
 
 
 def _log_heldout(log, ho, it):
-    """Append one held-out check's results to ``log`` (the regression-free part)."""
+    """Append one held-out check's results to ``log``."""
     for k in _HELDOUT_STATS:
         log[f"heldout_{k}"].append(ho[k])
     log["heldout_undisturbed_per_task"].append(
@@ -475,7 +451,7 @@ def _log_heldout(log, ho, it):
     log["heldout_iter"].append(it)
 
 
-def _postfix(spec, agent, stats, pstats, avg_r, avg_v, ho, regress, stopper):
+def _postfix(spec, agent, stats, pstats, avg_r, avg_v, ho, stopper):
     """The progress bar's fields."""
     post = {"Rwd": f"{avg_r:.1f}", "Viol": f"{avg_v:.1f}",
             "hoV": f"{ho['gate_violations']:.1f}",
@@ -492,8 +468,6 @@ def _postfix(spec, agent, stats, pstats, avg_r, avg_v, ho, regress, stopper):
     if spec.warm_start and agent.adapt_gate:
         post.update({"gate": f"{stats['gate_nominal']:.2f}/"
                              f"{stats['gate_fault']:.2f}"})
-    if spec.warm_start:
-        post.update({"reg": str(len(regress))})
     if stopper is not None:
         post.update({"Pat": stopper.patience_bar()})
     return post
@@ -516,11 +490,6 @@ def train_with_sources(arm):
                   f"({best_path}): training it first")
             _train(src)
     return _train(arm)
-
-
-def _noregress_mode(spec):
-    """How a run is held to its source: "branch", "score" or None."""
-    return spec.noregress if spec.warm_start else None
 
 
 def _train(arm):
@@ -563,8 +532,7 @@ def _train(arm):
     _print_header(spec, env, agent, len(pool), n_collect)
     src, actor_warmup = _warm_start(spec, agent, n_collect)
     _training_shield(spec, agent)
-    no_regress = _noregress_mode(spec) == "branch"
-    ref_score = (_noregress_reference(spec, env, src, heldout)
+    ref_score = (_source_score(spec, env, src, heldout)
                  if spec.warm_start else None)
     gate_skip = _gate_skip(spec, ref_score)
     log = _new_log(spec, gate_skip, src, ref_score)
@@ -578,7 +546,7 @@ def _train(arm):
     stopper = _early_stopper()
 
     best = _Selection()
-    if _noregress_mode(spec) == "score":
+    if spec.warm_start:
         # The crash guard: the source's policy, as loaded, is the fallback,
         # and a check replaces it only with a higher smoothed held-out score.
         # Single-scenario runs trained without it (Dec 2026) collapsed: all
@@ -600,7 +568,6 @@ def _train(arm):
     # Per-kind gate (META_GATE_BY_KIND): those checks' own numbers.
     recent_ho = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
     by_kind = (META_GATE_BY_KIND and spec.multitask and ref_score is not None
-               and _noregress_mode(spec) == "score"
                and getattr(agent, "adapt_gate", False)
                and getattr(agent, "fault_head", None) is not None)
     if by_kind:
@@ -636,8 +603,6 @@ def _train(arm):
                                          gate_skip=gate_skip)
     min_stop_it = (actor_warmup + META_MIN_ACTOR_ITERS if spec.warm_start
                    else SCRATCH_MIN_ITERS)
-    regress = []
-    loaded_misses = None
     reward_hist, viol_hist = [], []
     ho = {"violations": float("nan"), "z_snr": float("nan"),
           "gate_violations": float("nan"), "gate_viol_worst": float("nan"),
@@ -702,22 +667,7 @@ def _train(arm):
             ho = check()
             fresh = True
             _log_heldout(log, ho, it)
-            regress = []
-            if no_regress:
-                regress = _regressions(ho, ref_score)
-                if loaded_misses is None:
-                    loaded_misses = set(regress)
-                    log["noregress_loaded_misses"] = list(regress)
-                    if regress:
-                        print(f"\n[{label}] the loaded {spec.warm_start} "
-                              f"policy, run as {spec.name} runs, falls short "
-                              f"of the reference on: {', '.join(regress)}")
-                elif agent.anchor_actor is not None and it > actor_warmup:
-                    _adapt_anchor(agent, _anchor_drift(regress, loaded_misses))
             log["heldout_panel"].append(ho.get("panel", {}))
-            log["heldout_regressions"].append(list(regress))
-            log["heldout_anchor_weight"].append(agent.anchor_weight)
-            log["heldout_anchor_kind_weights"].append(_anchor_kind_log(agent))
             log["heldout_gate_late"].append(
                 {"undisturbed": ho["undisturbed_gate_late"],
                  **{n: p["gate_late"] for n, p in ho.get("panel", {}).items()}})
@@ -752,7 +702,7 @@ def _train(arm):
                     ho_sel = dict(ho_c, score=min(ho_sel["score"],
                                                   ho_c["score"]))
             log["heldout_score_smoothed"].append(ho_sel["score"])
-            if not held and best.consider(ho_sel, regress, it):
+            if not held and best.consider(ho_sel, it):
                 os.makedirs(POLICY_DIR, exist_ok=True)
                 agent.set_gate_kinds(allow)
                 try:
@@ -763,7 +713,7 @@ def _train(arm):
         if stopper is not None and fresh and (it == 1 or not held):
             stop, reason = stopper.should_stop(
                 it, ho["reward"], ho["gate_violations"], ho["gate_viol_tail"],
-                ho_sel["score"], extra_ok=not regress)
+                ho_sel["score"])
             if stop and it < min_stop_it and reason.startswith("plateaued"):
                 stop = False
         if not stop and es_on and it - actor_warmup >= META_ES_ITERS:
@@ -779,7 +729,7 @@ def _train(arm):
                         agent.adapt_gate)
             if hasattr(pbar, "set_postfix"):
                 pbar.set_postfix(_postfix(spec, agent, stats, pstats, avg_r,
-                                          avg_v, ho, regress, stopper))
+                                          avg_v, ho, stopper))
 
         if it % 100 == 0:
             os.makedirs(POLICY_DIR, exist_ok=True)
@@ -834,8 +784,7 @@ def _es_step(es, agent, env, collector, pool, pool_box, rng):
 def _print_summary(spec, agent, best, ref_score, gate_skip, log, ho):
     """What selection picked, what each gate rejected, and warnings."""
     label = spec.label
-    no_regress = _noregress_mode(spec) == "branch"
-    if _noregress_mode(spec) == "score" and best.iteration == 0:
+    if spec.warm_start and best.iteration == 0:
         print(f"[{label}] WARNING: no check beat {spec.warm_start}'s held-out "
               f"score; the selected checkpoint is that policy.")
     if spec.multitask:
@@ -858,22 +807,9 @@ def _print_summary(spec, agent, best, ref_score, gate_skip, log, ho):
           f"the worst {SELECT_TAIL_FRAC:.0%} of episodes) "
           f"rejected {best.tail_rejects} check(s) the mean band would have "
           f"admitted")
-    if no_regress:
-        top = sorted(best.regress_causes.items(), key=lambda kv: -kv[1])[:4]
-        print(f"[{label}] no-regression gate rejected {best.regress_rejects} "
-              f"check(s) the absolute gate admitted"
-              + (": most often " + ", ".join(f"{k} x{n}" for k, n in top)
-                 if top else "")
-              + f"; final anchor weight {agent.anchor_weight:.3g} pre-fault")
-        if best.feasible and best.iteration == 1:
-            print(f"[{label}] WARNING: nothing improved on the loaded "
-                  f"{spec.warm_start} policy without regressing somewhere; "
-                  f"the selected checkpoint is that policy and ADAPT will "
-                  f"read exactly 0.")
     if not best.feasible:
         print(f"[{label}] WARNING: no checkpoint was ever feasible (mean <= "
               f"{SELECT_MAX_VIOL} and tail <= {SELECT_MAX_TAIL_VIOL}"
-              + (f", and no regression vs {spec.warm_start}" if no_regress else "")
               + "); selection fell back to minimum-mean-violations. Treat this "
                 "arm's checkpoint as selected on safety alone. If the plant's "
                 "nominal optimum itself violates more than the gate allows, "

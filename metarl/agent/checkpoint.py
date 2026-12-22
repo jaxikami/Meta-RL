@@ -1,11 +1,9 @@
 """Checkpoints (``CheckpointMixin``): save, load, warm start from an arm."""
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
-import copy
 import os
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
-import numpy as np
 import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
@@ -282,8 +280,7 @@ class CheckpointMixin:
                  if ps], lr=lr)
         return trainable
 
-    def warm_start_from(self, path, anchor_weight=0.0, anchor_fault_frac=1.0,
-                        decay_to_source=False, anchor_fault_dims=None):
+    def warm_start_from(self, path, decay_to_source=False):
         """Start from another agent's trained policy and critics.
 
         Loads the actor, both critics and the target critic, the temperature,
@@ -291,31 +288,16 @@ class CheckpointMixin:
         KineticNet of a checkpoint with the same ``net_config`` (a
         context-free agent's, whose encoder options are not compared). FiLM projection weights stay at zero, so this agent
         acts exactly as the source for every z until training grows them.
-        With the gate, the loaded policy is also its frozen base (and the
-        anchor).
+        With the gate, the loaded policy is also its frozen base.
 
         Args:
             path: Checkpoint written by ``save``.
-            anchor_weight: Weight of the pull toward the loaded policy; 0
-                disables it.
-            anchor_fault_frac: Share of that weight kept after a fault.
             decay_to_source: Decay the actor's weights toward the loaded ones.
-            anchor_fault_dims: Optional per-action-dimension share of the
-                post-fault gap the anchor counts.
 
         Raises:
             ValueError: On a different network architecture or observation
-                layout, a mismatched tensor other than a FiLM weight, or an
-                anchor setting out of range.
+                layout, or a mismatched tensor other than a FiLM weight.
         """
-        if not 0.0 <= float(anchor_fault_frac) <= 1.0:
-            raise ValueError(f"anchor_fault_frac must be in [0, 1], got "
-                             f"{anchor_fault_frac}")
-        dims = (np.ones(self.action_dim) if anchor_fault_dims is None
-                else np.asarray(anchor_fault_dims, dtype=np.float32).ravel())
-        if dims.size != self.action_dim or np.any((dims < 0.0) | (dims > 1.0)):
-            raise ValueError(f"anchor_fault_dims needs {self.action_dim} "
-                             f"values in [0, 1], got {anchor_fault_dims}")
         ckpt = self._torch_load_safe(path)
         self._check_net(path, ckpt, "warm-start from")
         # Privileged channels the source's critics did not read (appended at
@@ -333,29 +315,16 @@ class CheckpointMixin:
                 ckpt, ("use_safeguard", "uses_apn")):
             print(f"[info] warm start from {path}: the source ran with "
                   f"{key}={want}, this agent runs with {key}={have}")
-        self.set_anchor_weights(pre=float(anchor_weight))
-        self.anchor_fault_frac = float(anchor_fault_frac)
-        self.anchor_fault_dim_scale = torch.as_tensor(
-            dims, dtype=torch.float32, device=device)
         self._actor_decay_ref = (
             {id(p): p.detach().clone() for p in self.actor.parameters()}
             if decay_to_source else None)
         # The source's per-reactor history stays as it was trained: the base
-        # policy and the anchor read the same features, and this arm adapts
-        # through z.
+        # policy reads the same features, and this arm adapts through z.
         self.history_frozen = True
         for p in self.actor.history.parameters():
             p.requires_grad_(False)
         if self.adapt_gate:
             self.base_actor.load_state_dict(self.actor.state_dict())
             self._mark_base_stale()
-        self.anchor_actor = None
-        if self.anchor_weight > 0.0:
-            if self.adapt_gate:
-                self.anchor_actor = self.base_actor
-            else:
-                self.anchor_actor = copy.deepcopy(self.actor)
-                for p in self.anchor_actor.parameters():
-                    p.requires_grad_(False)
         self._mark_rollout_stale()
         self.clear_z()

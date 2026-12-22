@@ -11,8 +11,8 @@ Components (all on in ``full``, which is ``ARMS["meta"]``):
     z           Latent task inference: the GRU posterior, FiLM conditioning,
                 the aux head, the privileged critics and the adaptation gate.
                 Ablated by ``use_context=False``: a context-free SAC agent on
-                the same disturbed task stream, warm-started from saferl and
-                anchored to it, acting without a gate.
+                the same disturbed task stream, warm-started from saferl,
+                acting without a gate.
     multitask   The disturbed training distribution: a fresh prior task every
                 episode and mid-episode faults. Ablated by
                 ``multitask=False``: meta's machinery trained on the nominal
@@ -32,13 +32,13 @@ Components (all on in ``full``, which is ``ARMS["meta"]``):
                 actions here.
     apn         Safe PPO's multi-head APN. Ablated by ``apn=False``: no
                 projection, L3 adaptation, safety gradient, mapping penalty or
-                KineticNet refresh. No-regression selection still compares
+                KineticNet refresh. Selection still compares
                 against saferl as it runs, APN included.
     warmstart   Starting from saferl's trained policy. Ablated by
                 ``warm_start=None``: trained from scratch, which also removes
-                everything the warm start carries: the anchor, the weight decay
+                everything the warm start carries: the weight decay
                 toward saferl, the actor warm-up, the adaptation gate (saferl is
-                its base) and no-regression selection.
+                its base) and the fallback to saferl.
 
 What the switches cannot separate:
     The adaptation gate is on exactly when z, the warm start and the
@@ -46,7 +46,7 @@ What the switches cannot separate:
     its own; ``no_z``, ``no_multitask`` and ``no_warmstart`` all remove it. ``ADAPT = meta - saferl`` bundles the
     disturbed distribution and inference; ``--design factorial --components
     z multitask`` splits it: full, no_z, no_multitask and no_z_multitask
-    (saferl trained on again on the nominal task under meta's anchor, which
+    (saferl trained on again on the nominal task, which
     is how saferl's own second stage trains, so it should add little), each
     read against the saferl reference row.
 
@@ -59,7 +59,7 @@ Protocol:
     (copy ``saferl{,_best}.pth`` in to reuse one, or
     ``saferl_scratch{,_best}.pth`` to train only stage 2). Each variant then
     trains with ``metarl.training.train._train`` unchanged: the same collection, updates,
-    held-out checks, feasibility gate, no-regression selection (warm-started
+    held-out checks, feasibility gate, fallback to the source (warm-started
     variants) and early stopping as meta, so variants can stop after
     different numbers of iterations; summary.csv reports them. ``--budget N``
     instead runs every variant for exactly N iterations with early stopping
@@ -219,7 +219,6 @@ class AblationConfig:
             apn=meta.apn and self.apn,
             apn_soft=meta.apn_soft and self.apn,
             warm_start=meta.warm_start if self.warmstart else None,
-            anchor_weight=meta.anchor_weight, noregress=meta.noregress,
             blurb=f"ablation of meta: {self.label}")
 
 

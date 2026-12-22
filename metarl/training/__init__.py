@@ -4,7 +4,7 @@
     config             every setting of the study
     arms               the arms, their checkpoints and agents
     train              training one arm
-    heldout            held-out checks, no-regression, worker pool
+    heldout            held-out checks and the gate's fault kinds
     early_stopping     plateau / divergence stopping
     tasks              environments, task pools, fault schedules
     rollouts           training and deterministic episodes

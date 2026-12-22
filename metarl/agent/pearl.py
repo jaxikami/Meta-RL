@@ -18,9 +18,8 @@ Kept from the lean agent, unchanged in behaviour:
     trained on causal windows that reach back to the episode start;
   * one running observation normaliser shared by every network, AdamW on the
     actor's and critics' weight matrices, pre-LN residual trunks;
-  * the warm start from saferl: FiLM weights start at zero, the anchor pulls
-    toward the loaded policy before a fault (per fault kind after one), decay
-    toward the loaded weights (L2-SP), colored exploration noise;
+  * the warm start from saferl: FiLM weights start at zero, decay toward the
+    loaded weights (L2-SP), colored exploration noise;
   * the adaptation gate: ``a = base(s) + g(z) (actor(s, z) - base(s))``, a
     detector on z fitted to the privileged fault flag, every actor-side term
     gate-weighted.
@@ -289,15 +288,7 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         self.encoder_update_every = int(encoder_update_every)
         self._n_updates = 0
 
-        # Set by warm_start_from (see the lean agent).
-        self.anchor_actor = None
-        self.anchor_weight = 0.0
-        self.anchor_fault_frac = 1.0
-        self.anchor_kind_weights = torch.zeros(N_DISTURBANCE_KINDS + 1,
-                                               device=device)
-        self._anchor_kind_np = np.zeros(N_DISTURBANCE_KINDS + 1, np.float32)
-        self._anchor_on = False
-        self.anchor_fault_dim_scale = torch.ones(action_dim, device=device)
+        # Set by warm_start_from.
         self._actor_decay_ref = None
         self.obs_norm_frozen = False
 

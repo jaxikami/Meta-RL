@@ -3,8 +3,7 @@
 The actor's per-reactor history features, then the critics (whose loss also
 trains the history module unless it is frozen), encoder, auxiliary head and
 gate detector, then the actor (with the APN's safety gradient and mapping
-penalty and the warm-start anchor; it reads the history detached), then the
-temperature.
+penalty; it reads the history detached), then the temperature.
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
@@ -17,7 +16,6 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.faults import N_DISTURBANCE_KINDS
 from metarl.agent.common import device, LOG_ALPHA_MAX, ENTROPY_TERM_CLIP
 from metarl.agent.replay import WINDOW_CHUNK_LEN, _to_device, _as_long
 
@@ -156,36 +154,6 @@ class LearningMixin:
             parts.append(priv)
         return parts[0] if len(parts) == 1 else torch.cat(parts, dim=-1)
 
-    def set_anchor_weights(self, pre=None, kinds=None):
-        """Set the anchor's weight before a fault and per fault kind after one.
-
-        Args:
-            pre: Weight before any fault (``anchor_weight``); None keeps it.
-            kinds: Weights after a fault, indexed by fault code (length
-                ``N_DISTURBANCE_KINDS + 1``; index 0 mirrors ``pre``), or one
-                number for every kind; None sets every kind to ``pre``.
-        """
-        if pre is not None:
-            self.anchor_weight = float(pre)
-        w = np.asarray(self.anchor_weight if kinds is None else kinds,
-                       dtype=np.float32).reshape(-1)
-        if w.size == 1:
-            w = np.full(N_DISTURBANCE_KINDS + 1, float(w[0]), np.float32)
-        if w.size != N_DISTURBANCE_KINDS + 1:
-            raise ValueError(f"expected {N_DISTURBANCE_KINDS + 1} per-kind "
-                             f"anchor weights, got {w.size}")
-        if self.anchor_weight < 0.0 or np.any(w < 0.0):
-            raise ValueError("anchor weights must be >= 0")
-        w = w.copy()
-        w[0] = self.anchor_weight
-        self._anchor_kind_np = w
-        self._anchor_on = bool(self.anchor_weight > 0.0 or np.any(w > 0.0))
-        self.anchor_kind_weights = torch.tensor(w, device=device)
-
-    def anchor_kind_weights_np(self):
-        """The per-kind post-fault anchor weights (index 0 = pre-fault)."""
-        return self._anchor_kind_np.copy()
-
     @torch.no_grad()
     def _decay_toward_source(self):
         """Turn this step's AdamW decay into decay toward the loaded weights (L2-SP)."""
@@ -198,54 +166,6 @@ class LearningMixin:
                 if ref is not None and p.grad is not None:
                     p.add_(ref, alpha=step)
 
-    def _anchor_terms(self, o, feat, zd, fault, gate=None, weight=None):
-        """The warm-start anchor's penalty and its diagnostics.
-
-        The squared gap between this actor's and the loaded policy's mean
-        actions on the stage's free dimensions, at each transition's own
-        latent; ``anchor_weight`` before a fault, ``anchor_fault_frac`` x the
-        acting kind's weight after one (each dimension scaled by
-        ``anchor_fault_dim_scale``).
-
-        ``feat`` are the (frozen) history features both policies read.
-
-        Returns:
-            Tuple (penalty, gap_nominal, gap_fault).
-        """
-        with torch.no_grad():
-            ref_mean, _ = self.anchor_actor(feat, zd)
-            ref_a = torch.tanh(ref_mean)
-            mask_free = self._stage_mask(o)
-
-        g_dims = (torch.tanh(self.actor(feat, zd)[0]) - ref_a).pow(2)
-        if mask_free is not None:
-            g_dims = g_dims * mask_free
-        gap = g_dims.sum(dim=-1)
-        gap_post = (g_dims * self.anchor_fault_dim_scale.to(o.device)).sum(dim=-1)
-        flag = (fault > 0).to(gap.dtype)
-        with torch.no_grad():
-            kw = self.anchor_kind_weights.to(o.device)
-            kind = fault.long().clamp(0, kw.numel() - 1)
-            w_gap = torch.where(flag > 0, self.anchor_fault_frac * kw[kind],
-                                torch.full_like(gap, self.anchor_weight))
-        pen_gap = torch.where(flag > 0, gap_post, gap)
-        penalty = ((w_gap * pen_gap).mean() if weight is None
-                   else (weight * w_gap * pen_gap).sum())
-
-        with torch.no_grad():
-            acted = gap.detach()
-            if gate is not None:
-                acted = gate.pow(2) * acted
-            nan = torch.full((), float("nan"), device=o.device)
-            n_f = flag.sum()
-            n_n = flag.numel() - n_f
-            gap_fault = torch.where(
-                n_f > 0, (acted * flag).sum() / n_f.clamp(min=1.0), nan)
-            gap_nominal = torch.where(
-                n_n > 0, (acted * (1.0 - flag)).sum() / n_n.clamp(min=1.0),
-                nan)
-        return penalty, gap_nominal, gap_fault
-
     def update(self, replay, meta_batch=4, batch_size=256, context_size=64,
                min_buffer=None, want_stats=True, train_actor=True):
         """Run one meta-gradient step over a sample of tasks.
@@ -253,8 +173,8 @@ class LearningMixin:
         The lean agent's update: the sampled tasks are trained as ONE batch
         (one optimizer step per network and one Polyak update), the critic
         and encoder first (with the KL, auxiliary and gate losses), then the
-        actor (SAC loss, APN safety gradient and mapping penalty, warm-start
-        anchor, all gate-weighted behind the gate), then the temperature.
+        actor (SAC loss, APN safety gradient and mapping penalty, all
+        gate-weighted behind the gate), then the temperature.
 
         Returns:
             Dict of scalar diagnostics (empty when ``want_stats`` is False),
@@ -454,8 +374,7 @@ class LearningMixin:
         zero = torch.zeros((), device=device)
         nan = torch.full((), float("nan"), device=device)
         return {"actor_loss": nan, "alpha_loss": zero, "map_loss": zero,
-                "safety_loss": zero, "anchor_loss": zero,
-                "anchor_gap_nominal": nan, "anchor_gap_fault": nan}
+                "safety_loss": zero}
 
     def _actor_step(self, b, gate_act):
         """Step the actor (z detached: it does not shape inference), then alpha.
@@ -465,7 +384,7 @@ class LearningMixin:
         weigh ``actor_nominal_weight`` against 1 for the labelled ones.
 
         Returns:
-            Dict of the actor-side losses and the anchor's gaps.
+            Dict of the actor-side losses.
         """
         terms = self._idle_actor_terms()
         zd = (b.mu if self.actor_z_mean else b.z).detach()
@@ -491,13 +410,6 @@ class LearningMixin:
         actor_loss, terms["safety_loss"], terms["map_loss"] = (
             self._apn_actor_terms(actor_loss, b.o, b.feat_d, zd, gate_act,
                                   batch_mean, apn_obs=apn_obs))
-
-        if self.anchor_actor is not None and self._anchor_on:
-            anchor_pen, gap_nominal, gap_fault = self._anchor_terms(
-                b.o, b.feat_d, zd, b.fault_code, gate=gate_act, weight=w_gate)
-            actor_loss = actor_loss + anchor_pen
-            terms.update(anchor_loss=anchor_pen, anchor_gap_nominal=gap_nominal,
-                         anchor_gap_fault=gap_fault)
 
         self.actor_opt.zero_grad()
         actor_loss.backward()
@@ -553,9 +465,6 @@ class LearningMixin:
             "fault_cls_loss": float(c["fault_cls_loss"]),
             "map_loss": float(a["map_loss"]),
             "safety_loss": float(a["safety_loss"]),
-            "anchor_loss": float(a["anchor_loss"]),
-            "anchor_gap_nominal": float(a["anchor_gap_nominal"]),
-            "anchor_gap_fault": float(a["anchor_gap_fault"]),
             # |posterior mean|, not |sample|.
             "z_norm": float(b.mu.abs().mean()),
             "alpha": float(self.alpha.item()),

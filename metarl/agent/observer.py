@@ -18,10 +18,9 @@ for recognizing and compensating for the hidden regime.
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.config import (
-    BASE_CREDITS, CONTROL_ACTION_INTERVAL, DRY_FLOOR_KG,
-    FC5_NORM, FLF_NORM, INIT_CELL_CONC, M_NORM, N_REACTORS, SPECIES_IDX,
-)
+from metarl.env.config import (BASE_CREDITS, CONTROL_ACTION_INTERVAL,
+                               DRY_FLOOR_KG, FC5_NORM, FLF_NORM,
+                               INIT_CELL_CONC, M_NORM, N_REACTORS, SPECIES_IDX)
 from metarl.apn.plant_sim import Plant
 
 _I_CELL = SPECIES_IDX["Cell"]

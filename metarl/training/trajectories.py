@@ -38,14 +38,18 @@ import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import N_REACTORS
-from metarl.training.arms import ARM_ORDER, ARMS, _build_agent, _load_preferring_best, arm_paths
-from metarl.training.config import (DEPTH_CONSTRAINTS, EVAL_EPISODES, EVAL_Z_MODE, LOG_DIR,
-                                    SEED)
-from metarl.training.evaluate import _share_shield, eval_scenarios, eval_task_pools
-from metarl.training.plots import (ARM_COLORS, PLOT_GRID, PLOT_INK, PLOT_INK2, PLOT_NEUTRAL,
-                                   PLOT_SURFACE, _pyplot, _savefig, scenario_label)
+from metarl.training.arms import (ARM_ORDER, ARMS, _build_agent,
+                                  _load_preferring_best, arm_paths)
+from metarl.training.config import (DEPTH_CONSTRAINTS, EVAL_EPISODES,
+                                    EVAL_Z_MODE, LOG_DIR, SEED)
+from metarl.training.evaluate import (_share_shield, eval_scenarios,
+                                      eval_task_pools)
+from metarl.training.plots import (ARM_COLORS, PLOT_GRID, PLOT_INK, PLOT_INK2,
+                                   PLOT_NEUTRAL, PLOT_SURFACE, _pyplot,
+                                   _savefig, scenario_label)
 from metarl.training.rollouts import _advance, _episode_metrics, _start_episode
-from metarl.training.tasks import as_fault_schedule, make_arm_env, seed_everything
+from metarl.training.tasks import (as_fault_schedule, make_arm_env,
+                                   seed_everything)
 
 ARM_NAMES = {"saferl": "CERL", "meta": "meta-RL"}
 # The recipe's stages in order. Inoculum to unload take four categorical

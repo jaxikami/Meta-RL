@@ -1,5 +1,7 @@
 # Meta-RL
 
+The README and `docs/` are written for readers new to the project: plain words, terms defined in the README's glossary, no run history outside `docs/design_notes.md`.
+
 - Python: `C:/Users/jaxi0/miniconda3/envs/work/python.exe` (the base env's torch is broken). Ruff: `<that python> -m ruff`.
 - Check every change with `python tests/smoke_test.py` (~1 min, one process per `tests/checks_*.py` area, prints `ALL SMOKE CHECKS PASSED`; `python tests/smoke_test.py shield` runs one area).
 - `five_reactor/` is a sub-study on `metarl` (five vessels, `PLANT_LAYOUT=five`, one from-scratch meta arm, a known mid-episode change; see its README). After changing `metarl`, also run `python five_reactor/smoke_test.py` (~40 s, prints `FIVE-REACTOR SMOKE PASSED`).
@@ -22,4 +24,4 @@ The global `process-control-rl` skill (`~/.claude/skills/process-control-rl`) di
 
 ## Skills
 
-`.claude/skills/{refactor,refactor-plan,ruff-recursive-fix,lean-comments}` are copied unchanged from github/awesome-copilot (MIT). The comments in this codebase record why settings have their values (often with measured numbers). Under `lean-comments`, those are rationale to keep, not narration.
+`.claude/skills/{refactor,refactor-plan,ruff-recursive-fix,lean-comments}` are copied unchanged from github/awesome-copilot (MIT). Comments give a one-line reason. The measurements behind a setting go in `docs/design_notes.md`, not in the code; add an entry there when a setting changes.

@@ -1,12 +1,8 @@
 #!/bin/bash
 # Step 1 (CPU, under an hour):
-#   1. delete every output trained before the storage run-out head
-#      (cluster/remove_stale.py; current outputs stay, so re-running this
-#      step is safe);
-#   2. make sure the APN's KineticNet is current (retrained only if not);
-#   3. validate the whole APN against the plant: the head accuracies and
-#      certificates the manuscript reports, and am_plot/am_validation.png;
-#   4. run both smoke tests, so a broken environment stops the chain before
+#   1. make sure the shield's KineticNet is current (retrained only if not);
+#   2. check the whole shield against the plant (am_plot/am_validation.png);
+#   3. run both smoke tests, so a broken environment stops the chain before
 #      it spends GPU hours.
 # Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 12:38 and 2.19 GB with a KineticNet retrain.
 # Narval (Dec 2026: A100, older CPUs than Rorqual's) measured 5:32 without a KineticNet retrain
@@ -20,8 +16,6 @@
 source cluster/env.sh
 workers 12
 banner
-
-python cluster/remove_stale.py
 
 if kinetic_current; then
     echo "policy/apn_kinetic.pth is current: not retraining it"

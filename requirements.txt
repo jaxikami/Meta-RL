@@ -1,0 +1,9 @@
+# For a GPU, first install the torch build for it (https://pytorch.org).
+# Newer torch weakens the shield: from 2.14, clamp passes no gradient at its bound.
+torch>=2.12,<2.13
+numpy
+numba
+matplotlib
+tqdm
+psutil
+ruff

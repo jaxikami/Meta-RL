@@ -6,7 +6,7 @@ import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import TASK_CONTEXT_DIM
-from metarl.env.adapter import N_ALARMS
+from metarl.env.fault_tracking import N_ALARMS
 from metarl.agent.common import device
 
 # Transitions per contiguous chunk in ``sample_windows``.

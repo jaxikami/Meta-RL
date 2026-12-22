@@ -146,7 +146,7 @@ META_AUX_STATE_TARGETS = (
 )
 
 # ─── Networks (SHARED by every arm) ──────────────────────────────────────────
-# Token networks (agent.networks): each reactor is a token of its observation
+# Token networks (agent.actor, agent.critic): each reactor is a token of its observation
 # row (25 process and capacity channels, 3 plant-wide), folded into a GRU per
 # reactor with cross-reactor attention over its outputs (NET_HISTORY_*). The
 # actor runs one FiLM residual trunk shared by the three reactors; each

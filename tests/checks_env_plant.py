@@ -19,7 +19,7 @@ from metarl.env.layout import (STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM,
 from metarl.env.faults import DISTURBANCE_KIND_INDEX
 from metarl.env.plant import DISCHARGE_CUTOFF, FermentationPlant
 from metarl.env.adapter import PlantFermentationEnv
-from metarl.agent.networks import token_index
+from metarl.agent.history import token_index
 from metarl.training.config import CONSTRAINT_NAMES
 from metarl.training.tasks import make_env, apply_fault_schedule
 from metarl.training.heldout import violation_price

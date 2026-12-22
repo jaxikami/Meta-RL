@@ -97,7 +97,7 @@ def check_training_mismatch():
     from metarl.training.tasks import draw_mismatch
     from metarl.training import train as train_module
     from metarl.training.arms import get_arm
-    from metarl.env.adapter import MISMATCH_LABEL
+    from metarl.env.fault_tracking import MISMATCH_LABEL
     from metarl.env.mismatch import MISMATCH_TERMS, FLOW_TERMS
     assert set(META_MISMATCH_RANGES) == set(MISMATCH_TERMS) | set(FLOW_TERMS)
     assert set(MISMATCH_LABEL) == set(FLOW_TERMS)

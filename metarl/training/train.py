@@ -18,6 +18,7 @@ except ImportError:                                    # pragma: no cover
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import nominal_task, sample_task, N_REACTORS
 from metarl.env.faults import DISTURBANCE_INDEX_MAP
+from metarl.env.safe import FermentationEnv
 from metarl.agent.common import LATENT_DIM, device
 from metarl.agent.replay import MultiTaskReplayBuffer
 from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
@@ -265,7 +266,7 @@ def _print_header(spec, env, agent, n_tasks, n_collect):
     obs_desc = ("biorefinery POMDP (10 unmeasured species zeroed, noisy CER & "
                 "levels, 20 h / 10 h-delayed noisy assays)"
                 if getattr(env, "pomdp", False) else "observed exactly")
-    print(f"  plant: Fermentation-PPO's {type(env).__mro__[2].__name__}, "
+    print(f"  plant: Fermentation-PPO's {FermentationEnv.__name__}, "
           f"{obs_desc}; control interval "
           f"{env.control_action_interval} h")
 

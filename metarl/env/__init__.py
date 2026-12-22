@@ -16,7 +16,9 @@ This project's own modules:
 
     layout        the flat observation / action layout and the stage mask
     faults        fault kind codes, aliases and selection presets
+    mismatch      off-model rate laws and actuator characteristics
+    pomdp         the sensor model of ``PLANT_POMDP=1``
+    fault_tracking  which faults acted, the labels, alarms and probes
     adapter       ``PlantFermentationEnv``: the environment behind the
-                  meta-RL interface (tasks, fault tracking, flat views,
-                  per-reactor ledger)
+                  meta-RL interface (tasks, flat views, per-reactor ledger)
 """

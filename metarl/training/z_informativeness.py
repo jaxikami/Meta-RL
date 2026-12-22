@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.adapter import CONSEQUENCE_ONLY_FAULTS
+from metarl.env.fault_tracking import CONSEQUENCE_ONLY_FAULTS
 from metarl.training.config import (SEED, Z_INFORM_MIN_SNR,
                                     Z_INFORM_MIN_ACTION_DELTA,
                                     Z_INFORM_MIN_PRIOR_SENS,

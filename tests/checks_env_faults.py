@@ -19,7 +19,7 @@ from metarl.training.tasks import (make_task_pool, resolve_reactor,
                                    maybe_schedule_disturbance,
                                    pattern_schedule, apply_fault_schedule)
 from metarl.training.evaluate import eval_fault_scenarios
-from metarl.env.adapter import ALARM_IDS
+from metarl.env.fault_tracking import ALARM_IDS
 from tests.helpers import (T1, TIE_EXPECTED_KINDS, _pol_idle, _pol_deliberate,
                            _pol_open_loop, _raises, _run, _ppo_modules)
 

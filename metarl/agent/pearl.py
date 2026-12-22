@@ -51,19 +51,22 @@ import torch
 from metarl.env.config import TASK_CONTEXT_DIM, N_REACTORS
 from metarl.env.layout import OBS_LAYOUT_VERSION, ACTION_DIM_PER_REACTOR
 from metarl.env.faults import N_DISTURBANCE_KINDS
-from metarl.env.adapter import N_ALARMS
+from metarl.env.fault_tracking import N_ALARMS
 from metarl.agent.common import (device, ROLLOUT_DEVICE, _on_rollout_device,
                                  LATENT_DIM, LOG_ALPHA_MIN, NET_ARCH,
                                  RunningMeanStd, RunningObsNorm, _adamw)
-from metarl.agent.networks import (RecurrentContextEncoder, TanhGaussianActor,
-                                   Critic, AuxHead, AdaptGate)
+from metarl.agent.actor import TanhGaussianActor
+from metarl.agent.critic import Critic
+from metarl.agent.inference import RecurrentContextEncoder, AuxHead, AdaptGate
 from metarl.agent.acting import ActingMixin
 from metarl.agent.shield import ShieldMixin
 from metarl.agent.learning import LearningMixin
 from metarl.agent.checkpoint import CheckpointMixin
+from metarl.agent.rollout_sync import RolloutSyncMixin
 
 
-class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
+class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin,
+                 RolloutSyncMixin):
     """PEARL meta-RL agent with a SAC backbone and optional safety layers.
 
     ``use_context=False`` forces z to zero and disables the encoder and the
@@ -206,78 +209,16 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                            "adapt_gate": bool(self.adapt_gate),
                            "task_context_dim": int(TASK_CONTEXT_DIM),
                            "obs_layout": int(OBS_LAYOUT_VERSION)}
-        self.obs_norm = RunningObsNorm(obs_dim).to(device) if obs_norm else None
-        self.delta_norm = (RunningObsNorm(obs_dim).to(device)
-                           if use_context else None)
-        self.encoder = RecurrentContextEncoder(
-            trans_dim, latent_dim=self._z_dim, hidden=encoder_hidden,
-            obs_dim=obs_dim, obs_norm=self.obs_norm,
-            layer_norm=encoder_layer_norm,
-            delta_norm=self.delta_norm).to(device)
-        make_actor = lambda norm: TanhGaussianActor(                # noqa: E731
-            obs_dim, action_dim, self._z_dim, hidden=actor_hidden,
-            depth=net_depth, use_film=use_film, layer_norm=layer_norm,
-            residual=residual, obs_norm=norm, history_hidden=history_hidden,
-            history_layers=history_layers, attn_dim=history_attn_dim,
-            attn_heads=history_attn_heads, skip_dim=history_skip)
-        self.actor = make_actor(self.obs_norm).to(device)
-        feat_dim = self.actor.history.out_dim
-        make_critic = lambda: Critic(                               # noqa: E731
-            obs_dim, action_dim, self._critic_c_dim, hidden=critic_hidden,
-            depth=net_depth, use_film=use_film, layer_norm=layer_norm,
-            residual=residual, token_hidden=critic_token_hidden,
-            mixer_layers=mixer_layers, mixer_heads=mixer_heads,
-            feature_dim=feat_dim).to(device)
-        self.critic = make_critic()
-        self.critic_target = make_critic()
-        self.critic_target.load_state_dict(self.critic.state_dict())
-
-        # The gate's base policy (the actor's architecture with its own copy
-        # of the observation statistics, never trained) and its detector.
-        self.base_actor = self.gate = self.gate_opt = None
-        if self.adapt_gate:
-            self.base_actor = make_actor(
-                RunningObsNorm(obs_dim) if obs_norm else None).to(device)
-            self.base_actor.load_state_dict(self.actor.state_dict())
-            for p in self.base_actor.parameters():
-                p.requires_grad_(False)
-            self.gate = AdaptGate(self._z_dim,
-                                  init_bias=gate_init_bias).to(device)
-            self.gate_opt = torch.optim.Adam(self.gate.parameters(), lr=lr)
-
-        # Regresses the true task descriptor and ``aux_state_targets`` from z.
-        self.aux = (AuxHead(self._z_dim, TASK_CONTEXT_DIM
-                            + len(self.aux_state_targets),
-                            hidden=head_hidden).to(device)
-                    if use_context else None)
-        # Per-entry weights of that regression (None: all 1); see
+        # Per-entry weights of the aux regression (None: all 1); see
         # ``set_aux_target_weight``.
         self.aux_target_weights = None
-
-        # Fault-kind classifier on z: logits over "no fault" and every kind.
         self.fault_cls_weight = float(fault_cls_weight) if use_context else 0.0
-        self.fault_head = (AuxHead(self._z_dim, N_DISTURBANCE_KINDS + 1,
-                                   hidden=head_hidden).to(device)
-                           if self.fault_cls_weight > 0.0 else None)
         self.critic_detach_z = bool(critic_detach_z)
-
-        # The encoder and aux heads stay on plain Adam: the KL bottleneck
-        # already regularises the encoder.
+        self._build_networks(head_hidden, gate_init_bias)
         self.weight_decay = float(weight_decay)
-        # The actor's history module has its own optimizer, stepped by the
-        # critic's loss; ``history_frozen`` (a warm start) stops it.
-        self.actor_opt = _adamw(self.actor, lr, self.weight_decay,
-                                skip=("history",))
-        self.history_opt = _adamw(self.actor.history, lr, self.weight_decay)
+        # Whether the history module is held at a warm start's source.
         self.history_frozen = False
-        self.critic_opt = _adamw(self.critic, lr, self.weight_decay)
-        self.encoder_opt = torch.optim.Adam(
-            self.encoder.parameters(), lr=encoder_lr if encoder_lr else lr)
-        self.aux_opt = (torch.optim.Adam(self.aux.parameters(), lr=lr)
-                        if self.aux is not None else None)
-        self.fault_head_opt = (torch.optim.Adam(self.fault_head.parameters(),
-                                                lr=lr)
-                               if self.fault_head is not None else None)
+        self._build_optimizers(lr, encoder_lr if encoder_lr else lr)
         self.encoder_update_every = int(encoder_update_every)
         self._n_updates = 0
 
@@ -320,6 +261,87 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
 
         self.clear_z()
 
+    def _build_networks(self, head_hidden, gate_init_bias):
+        """Create every network of ``net_config``, in a fixed order.
+
+        The order decides which random draws initialise which network.
+        """
+        c = self.net_config
+        obs_dim, action_dim, z_dim = self.obs_dim, self.action_dim, self._z_dim
+        trunk = dict(depth=c["depth"], use_film=c["use_film"],
+                     layer_norm=c["layer_norm"], residual=c["residual"])
+        self.obs_norm = (RunningObsNorm(obs_dim).to(device) if c["obs_norm"]
+                         else None)
+        self.delta_norm = (RunningObsNorm(obs_dim).to(device)
+                           if self.use_context else None)
+        self.encoder = RecurrentContextEncoder(
+            self.trans_dim, latent_dim=z_dim, hidden=c["encoder_hidden"],
+            obs_dim=obs_dim, obs_norm=self.obs_norm,
+            layer_norm=c["encoder_layer_norm"],
+            delta_norm=self.delta_norm).to(device)
+
+        def make_actor(norm):
+            return TanhGaussianActor(
+                obs_dim, action_dim, z_dim, hidden=c["actor_hidden"],
+                obs_norm=norm, history_hidden=c["history_hidden"],
+                history_layers=c["history_layers"],
+                attn_dim=c["history_attn_dim"],
+                attn_heads=c["history_attn_heads"],
+                skip_dim=c["history_skip"], **trunk).to(device)
+
+        def make_critic():
+            return Critic(
+                obs_dim, action_dim, self._critic_c_dim,
+                hidden=c["critic_hidden"],
+                token_hidden=c["critic_token_hidden"],
+                mixer_layers=c["mixer_layers"], mixer_heads=c["mixer_heads"],
+                feature_dim=self.actor.history.out_dim, **trunk).to(device)
+
+        self.actor = make_actor(self.obs_norm)
+        self.critic = make_critic()
+        self.critic_target = make_critic()
+        self.critic_target.load_state_dict(self.critic.state_dict())
+
+        # The gate's base policy (the actor's architecture with its own copy
+        # of the observation statistics, never trained) and its detector.
+        self.base_actor = self.gate = None
+        if self.adapt_gate:
+            self.base_actor = make_actor(
+                RunningObsNorm(obs_dim) if c["obs_norm"] else None)
+            self.base_actor.load_state_dict(self.actor.state_dict())
+            for p in self.base_actor.parameters():
+                p.requires_grad_(False)
+            self.gate = AdaptGate(z_dim, init_bias=gate_init_bias).to(device)
+
+        # Regresses the true task descriptor and ``aux_state_targets`` from z.
+        self.aux = (AuxHead(z_dim, TASK_CONTEXT_DIM
+                            + len(self.aux_state_targets),
+                            hidden=head_hidden).to(device)
+                    if self.use_context else None)
+        # Fault-kind classifier on z: logits over "no fault" and every kind.
+        self.fault_head = (AuxHead(z_dim, N_DISTURBANCE_KINDS + 1,
+                                   hidden=head_hidden).to(device)
+                           if self.fault_cls_weight > 0.0 else None)
+
+    def _build_optimizers(self, lr, encoder_lr):
+        """One optimizer per network the update steps."""
+        def adam(net, rate=lr):
+            return (None if net is None
+                    else torch.optim.Adam(net.parameters(), lr=rate))
+
+        # The actor's history module has its own optimizer, stepped by the
+        # critic's loss; ``history_frozen`` stops it.
+        self.actor_opt = _adamw(self.actor, lr, self.weight_decay,
+                                skip=("history",))
+        self.history_opt = _adamw(self.actor.history, lr, self.weight_decay)
+        self.critic_opt = _adamw(self.critic, lr, self.weight_decay)
+        # The encoder and aux heads stay on plain Adam: the KL bottleneck
+        # already regularises the encoder.
+        self.encoder_opt = adam(self.encoder, encoder_lr)
+        self.gate_opt = adam(self.gate)
+        self.aux_opt = adam(self.aux)
+        self.fault_head_opt = adam(self.fault_head)
+
     @staticmethod
     def _check_args(explore_noise_beta, adapt_gate, use_context,
                     critic_privileged_dim, aux_state_targets,
@@ -361,43 +383,6 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                 "history": count(self.actor.history),
                 "encoder": count(self.encoder) if self.use_context else 0,
                 "gate": count(self.gate)}
-
-    def _mark_rollout_stale(self):
-        self._roll_stale = self._actor_r is not self.actor
-        self._share_check = True
-
-    def _mark_base_stale(self):
-        self._base_stale = (self.base_actor is not None
-                            and self._base_r is not self.base_actor)
-        self._share_check = True
-
-    @staticmethod
-    def _history_inputs(actor):
-        """The tensors ``history_step`` reads: the history and the input norm."""
-        return {k: v for k, v in actor.state_dict().items()
-                if k.split(".")[0] in ("history", "obs_norm", "in_norm")}
-
-    def _sync_rollout(self):
-        """Refresh the rollout copies if the training weights changed."""
-        if self._roll_stale:
-            self._actor_r.load_state_dict(self.actor.state_dict())
-            if self.use_context:
-                self._encoder_r.load_state_dict(self.encoder.state_dict())
-            if self.gate is not None:
-                self._gate_r.load_state_dict(self.gate.state_dict())
-            if self.fault_head is not None:
-                self._fault_r.load_state_dict(self.fault_head.state_dict())
-            self._roll_stale = False
-        if self._base_stale:
-            self._base_r.load_state_dict(self.base_actor.state_dict())
-            self._base_stale = False
-        if self._share_check:
-            # Bitwise-equal weights on one device give bitwise-equal features.
-            self._base_shares_history = self._base_r is not None and all(
-                torch.equal(a, b) for a, b in zip(
-                    self._history_inputs(self._actor_r).values(),
-                    self._history_inputs(self._base_r).values()))
-            self._share_check = False
 
     def set_aux_target_weight(self, index, weight):
         """Weight one entry of the aux regression (the rest stay 1).
@@ -442,63 +427,3 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
             raise ValueError(f"expected {N_DISTURBANCE_KINDS + 1} per-kind "
                              f"flags, got {a.size}")
         self.gate_kind_allow = a
-
-    def rollout_weights(self):
-        """Everything a rollout needs, as picklable arrays (worker processes)."""
-        to_np = lambda m: {k: v.detach().cpu().numpy()          # noqa: E731
-                           for k, v in m.state_dict().items()}
-        return {
-            "actor": to_np(self.actor),
-            "encoder": to_np(self.encoder) if self.use_context else None,
-            "base_actor": (to_np(self.base_actor) if self.adapt_gate
-                           else None),
-            "gate": to_np(self.gate) if self.adapt_gate else None,
-            # ``load`` may adopt a checkpoint's sharpness.
-            "gate_sharpness": self.gate_sharpness,
-            "ret_rms": (None if self.ret_rms is None else
-                        (self.ret_rms.mean, self.ret_rms.var, self.ret_rms.count)),
-            # The shield as refined so far: a worker's is built from disk.
-            "apn_kinetic": (None if self.kinetic is None
-                            else to_np(self.kinetic)),
-            # Not needed to act, but a worker that decodes z with it (the
-            # five-reactor evaluation's decoded draw) would otherwise read its
-            # untrained head, which decoded every draw as ~1.0.
-            "aux": None if self.aux is None else to_np(self.aux),
-            "fault_head": (None if self.fault_head is None
-                           else to_np(self.fault_head)),
-            "gate_kind_allow": (None if self.gate_kind_allow is None
-                                else self.gate_kind_allow.copy()),
-        }
-
-    def load_rollout_weights(self, weights):
-        """Install a ``rollout_weights`` payload from another agent.
-
-        Raises:
-            ValueError: If this agent has the adaptation gate and the payload
-                does not.
-        """
-        as_t = lambda d: {k: torch.from_numpy(v) for k, v in d.items()}  # noqa: E731
-        self.actor.load_state_dict(as_t(weights["actor"]))
-        if self.use_context and weights["encoder"] is not None:
-            self.encoder.load_state_dict(as_t(weights["encoder"]))
-        if self.adapt_gate:
-            if weights.get("gate") is None or weights.get("base_actor") is None:
-                raise ValueError("rollout weights carry no adaptation gate, "
-                                 "but this agent has one")
-            self.base_actor.load_state_dict(as_t(weights["base_actor"]))
-            self.gate.load_state_dict(as_t(weights["gate"]))
-            self.gate_sharpness = float(weights.get("gate_sharpness",
-                                                    self.gate_sharpness))
-            self._mark_base_stale()
-        if self.ret_rms is not None and weights["ret_rms"] is not None:
-            self.ret_rms.mean, self.ret_rms.var, self.ret_rms.count = (
-                float(v) for v in weights["ret_rms"])
-        if weights.get("apn_kinetic") is not None and self.kinetic is not None:
-            self.install_kinetic(as_t(weights["apn_kinetic"]))
-        if weights.get("aux") is not None and self.aux is not None:
-            self.aux.load_state_dict(as_t(weights["aux"]))
-        if (weights.get("fault_head") is not None
-                and self.fault_head is not None):
-            self.fault_head.load_state_dict(as_t(weights["fault_head"]))
-        self.set_gate_kinds(weights.get("gate_kind_allow"))
-        self._mark_rollout_stale()

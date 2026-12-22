@@ -12,7 +12,8 @@ import numpy as np
 import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.adapter import N_ALARMS, PlantFermentationEnv
+from metarl.env.adapter import PlantFermentationEnv
+from metarl.env.fault_tracking import N_ALARMS
 from metarl.agent.common import (ROLLOUT_DEVICE, PRE_TANH_CLIP,
                                  EXPLORE_NOISE_LEN, powerlaw_noise)
 

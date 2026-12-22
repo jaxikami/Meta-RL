@@ -259,7 +259,8 @@ def _build_agent(env, arm, train_apn_if_missing=False, quiet=False):
                   # plant's privileged state (training only), so they are
                   # the same networks in every arm.
                   critic_task_context=True,
-                  critic_privileged_dim=PRIVILEGED_STATE_DIM)
+                  critic_privileged_dim=PRIVILEGED_STATE_DIM,
+                  pomdp=getattr(env, "pomdp", False))
     if spec.use_context:
         kwargs.update(kl_lambda=META_KL_LAMBDA, encoder_lr=META_ENCODER_LR,
                       aux_mode=AUX_MODE, aux_weight=AUX_WEIGHT,

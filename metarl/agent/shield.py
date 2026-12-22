@@ -20,6 +20,7 @@ from metarl.env.config import N_REACTORS
 from metarl.apn.constants import I_S
 from metarl.apn.adaptation import AdaptiveBackoff, AdaptiveResidual
 from metarl.agent.common import device, ROLLOUT_DEVICE
+from metarl.agent.observer import NominalSoftSensor
 
 # MultiHeadAPN.safety_loss()'s hinge, per sample so the gate can weight it.
 SAFETY_SHARPNESS = 50.0
@@ -67,7 +68,7 @@ class ShieldMixin:
     """The APN projection, its L3 adaptation and KineticNet refresh of ``PEARLAgent``."""
 
     def _init_shield(self, apn, penalty_weight, safety_grad_weight,
-                     hard_project, adaptation):
+                     hard_project, adaptation, pomdp=False):
         # The APN (``metarl.apn.apn.MultiHeadAPN``) is frozen; only its
         # KineticNet moves, refreshed by ``refiner`` (training process only).
         self.apn = apn
@@ -79,6 +80,9 @@ class ShieldMixin:
         self.apn_safety_grad_weight = float(safety_grad_weight)
         self.apn_hard_project = bool(hard_project)
         self.apn_adaptation = bool(adaptation)
+        self.pomdp = bool(pomdp)
+        self._observer = NominalSoftSensor(N_REACTORS) if self.pomdp else None
+        self._last_apn_obs = None
         self.refiner = None
         self._refine_episodes = 0
         self._shield_backoff = ShieldBackoff()
@@ -92,14 +96,19 @@ class ShieldMixin:
         self._shield_backoff.reset()
         self._shield_residual.reset()
         self._shield_last = None
+        self._last_apn_obs = None
+        if self._observer is not None:
+            self._observer.reset()
 
     def _shield_state(self):
         return copy.deepcopy((self._shield_backoff, self._shield_residual,
-                              self._shield_last))
+                              self._shield_last, self._observer))
 
     def _set_shield_state(self, state):
-        (self._shield_backoff, self._shield_residual,
-         self._shield_last) = copy.deepcopy(state)
+        st = copy.deepcopy(state)
+        self._shield_backoff, self._shield_residual, self._shield_last = st[:3]
+        if len(st) > 3:
+            self._observer = st[3]
 
     @staticmethod
     def _rows(x):
@@ -124,14 +133,25 @@ class ShieldMixin:
         if mask is None:
             mask = self._stage_mask(obs)
         rows = self._rows(obs)
+        if self._observer is not None:
+            last_act = (None if self._shield_last is None
+                        else self._shield_last[1])
+            est_np = self._observer.estimate(rows[0].cpu().numpy(),
+                                             last_action=last_act)
+            apn_rows = torch.as_tensor(est_np, dtype=rows.dtype,
+                                       device=rows.device).unsqueeze(0)
+            self._last_apn_obs = est_np.reshape(-1)
+        else:
+            apn_rows = rows
+            self._last_apn_obs = None
         if self.apn_adaptation and self._shield_last is not None:
             last_obs, last_act = self._shield_last
             self._shield_residual.update(last_obs, last_act,
-                                         rows[0].cpu().numpy())
-        proj, stats = self._apn_r.project(rows, self._rows(action),
+                                         apn_rows[0].cpu().numpy())
+        proj, stats = self._apn_r.project(apn_rows, self._rows(action),
                                           **self._shield_l3())
         out = self._apply_safety(obs, proj.reshape(action.shape), mask=mask)
-        self._shield_last = (rows[0].cpu().numpy(),
+        self._shield_last = (apn_rows[0].cpu().numpy(),
                              self._rows(out)[0].cpu().numpy())
         self._proj_calls += 1
         self._proj_steps += stats["iters"]
@@ -157,9 +177,12 @@ class ShieldMixin:
                 or not self.apn_adaptation or self._shield_last is None):
             return
         self._shield_backoff.update(info.get("violation_counts", {}))
-        nxt = np.asarray(next_state, dtype=np.float32).reshape(N_REACTORS, -1)
-        self._shield_backoff.calibrate(info, float(self._shield_last[0][0, I_S]),
-                                       float(nxt[0, I_S]))
+        # Exact-depth cap relocation reads hidden exceedance depth / peak heat
+        # load; in POMDP mode only binary alarms are available.
+        if not self.pomdp:
+            nxt = np.asarray(next_state, dtype=np.float32).reshape(N_REACTORS, -1)
+            self._shield_backoff.calibrate(info, float(self._shield_last[0][0, I_S]),
+                                           float(nxt[0, I_S]))
 
     def proj_counts(self):
         """The projection's raw counters: (calls, no-ops, steps, moved)."""
@@ -271,7 +294,8 @@ class ShieldMixin:
                           zip(s_rows.split(PROJECT_CHUNK),
                               a_rows.split(PROJECT_CHUNK))])
 
-    def _apn_actor_terms(self, actor_loss, o, feat, zd, gate, batch_mean):
+    def _apn_actor_terms(self, actor_loss, o, feat, zd, gate, batch_mean,
+                         apn_obs=None):
         """Add Safe PPO's safety gradient and mapping penalty to the actor's loss.
 
         Both act on the actor's deterministic action as it would be sent
@@ -290,7 +314,8 @@ class ShieldMixin:
             return actor_loss, safety_pen, map_pen
         a_det, _, _ = self._safe_sample(o, feat, zd, deterministic=True,
                                         with_logprob=False, gate=gate)
-        s_rows, a_rows = self._rows(o), self._rows(a_det)
+        o_apn = o if apn_obs is None else apn_obs
+        s_rows, a_rows = self._rows(o_apn), self._rows(a_det)
         if self.apn_safety_grad_weight > 0.0:
             m = self.apn.margins(s_rows, a_rows)
             hinge = F.softplus(SAFETY_SHARPNESS * (SAFETY_EPS - m)) / SAFETY_SHARPNESS

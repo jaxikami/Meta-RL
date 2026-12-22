@@ -282,8 +282,11 @@ def _print_header(spec, env, agent, n_tasks, n_collect):
              f"({agent.critic_privileged_dim} ch) (privileged, training "
              f"only)\n" if use_context else "")
           + f"{'=' * 78}")
+    obs_desc = ("biorefinery POMDP (10 unmeasured species zeroed, noisy CER & "
+                "levels, 20 h / 10 h-delayed noisy assays)"
+                if getattr(env, "pomdp", False) else "observed exactly")
     print(f"  plant: Fermentation-PPO's {type(env).__mro__[2].__name__}, "
-          f"observed exactly; control interval "
+          f"{obs_desc}; control interval "
           f"{env.control_action_interval} h")
 
 

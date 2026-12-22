@@ -41,6 +41,7 @@ from metarl.env.faults import (ADDITIVE_DISTURBANCES, DISTURBANCE_ALIASES,
 from metarl.env.mismatch import (FLOW_TERMS, calculate_rates_mismatch,
                                  flow_mismatch, integrate_rk4_mismatch,
                                  mismatch_matrix)
+from metarl.env.pomdp import POMDP_MODE, BiorefinerySensorModel
 from metarl.env.plant import HEAT_LOAD_SCALE, FermentationPlant
 from metarl.env.safe import _LAMBDA_ARRAYS, _LAMBDA_SCALARS, FermentationEnv
 
@@ -111,6 +112,10 @@ class MetaPlantMixin:
         # The environment carries its Lagrange multipliers across episodes;
         # True zeroes them at every reset (RESET_LAMBDAS_PER_EPISODE).
         self.reset_lambdas_per_episode = False
+        # Optional biorefinery POMDP sensor wrapper (PLANT_POMDP=1).
+        self.pomdp = False
+        self._sensor = None
+        self.sensor_seed = None
 
     def _finish_meta_init(self, max_steps=None):
         """Flat dimensions; ``max_steps`` shortens the horizon (tests only)."""
@@ -168,10 +173,14 @@ class MetaPlantMixin:
         self.worst_lot_shortfall = 0.0
         self.storage_min_seen = float(self.S_mass)
         self.storage_max_seen = float(self.S_mass)
+        if self._sensor is not None:
+            return self._sensor.on_reset(self, seed=self.sensor_seed)
         return self.observe()
 
     def observe(self):
         """The flat observation of the current state, shape (STATE_DIM,)."""
+        if self._sensor is not None:
+            return self._sensor.observe()
         return self.get_state_norm().reshape(-1)
 
     # ------------------------------------------------------- disturbances
@@ -404,7 +413,7 @@ class MetaPlantMixin:
         Returns:
             Float32 array of shape (PRIVILEGED_STATE_DIM,), finite.
         """
-        s = np.concatenate([self.observe().astype(np.float64),
+        s = np.concatenate([self.get_state_norm().reshape(-1).astype(np.float64),
                             self.lot_mass / PRODUCT_MASS_SCALE,
                             self.lot_mean_titer / TITER_SCALE,
                             [self.time_step_count / max(1, self.max_steps)],
@@ -488,16 +497,20 @@ class MetaPlantMixin:
             info["purity_ok"] = bool(self.product_mass > 0.0
                                      and self.lots_failed == 0)
             info["purity_shortfall"] = float(self.worst_lot_shortfall)
-        return (np.asarray(state, dtype=np.float32).reshape(-1),
-                float(np.sum(reward_arr)), done, info)
+        obs = (self._sensor.on_step(self) if self._sensor is not None
+               else np.asarray(state, dtype=np.float32).reshape(-1))
+        return (obs, float(np.sum(reward_arr)), done, info)
 
 
 class PlantFermentationEnv(MetaPlantMixin, FermentationEnv):
     """Safe PPO's environment (``FermentationEnv``) with the meta-RL interface."""
 
     def __init__(self, control_action_interval=5, active_disturbances=None,
-                 max_steps=None):
+                 max_steps=None, pomdp=None):
         self._init_meta(active_disturbances)
+        self.pomdp = POMDP_MODE if pomdp is None else bool(pomdp)
+        self._sensor = (BiorefinerySensorModel(N_REACTORS)
+                        if self.pomdp else None)
         hw = get_reactor_config()
         super().__init__(n_reactors=N_REACTORS, Mmax=hw['Mmax'],
                          max_flow_LF=hw['max_flow_LF'],

@@ -514,9 +514,12 @@ class LearningMixin:
                                    self._critic_cond(zd, b.ctx, b.priv))
         actor_loss = batch_mean(self.alpha.detach() * logp_pi
                                 - torch.min(q1_pi, q2_pi))
+        apn_obs = (b.priv[:, :self.obs_dim]
+                   if (self.pomdp and self.critic_privileged_dim >= self.obs_dim)
+                   else None)
         actor_loss, terms["safety_loss"], terms["map_loss"] = (
             self._apn_actor_terms(actor_loss, b.o, b.feat_d, zd, gate_act,
-                                  batch_mean))
+                                  batch_mean, apn_obs=apn_obs))
 
         if self.anchor_actor is not None and self._anchor_on:
             anchor_pen, gap_nominal, gap_fault = self._anchor_terms(

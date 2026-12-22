@@ -36,6 +36,6 @@ python -c "import sys; from metarl.apn.validate import run_validation; sys.exit(
     || echo "APN VALIDATION: SOME CHECKS FAILED (see above)"
 
 # The smoke tests use their own scratch outputs, not the run tag's.
-env -u PLANT_RUN_TAG -u PLANT_TIME_BUDGET_H python tests/smoke_test.py
-env -u PLANT_RUN_TAG -u PLANT_TIME_BUDGET_H python five_reactor/smoke_test.py
+env -u PLANT_RUN_TAG -u PLANT_TIME_BUDGET_H -u PLANT_POMDP python tests/smoke_test.py
+env -u PLANT_RUN_TAG -u PLANT_TIME_BUDGET_H -u PLANT_POMDP python five_reactor/smoke_test.py
 echo "step 1 done"

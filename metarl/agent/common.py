@@ -9,6 +9,9 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+# ─── Local ────────────────────────────────────────────────────────────────────
+from metarl.env.pomdp import POMDP_MODE
+
 # Small networks on small batches: the autotuner's warm-up costs more than it
 # saves.
 torch.backends.cudnn.enabled = False
@@ -49,8 +52,9 @@ def _on_rollout_device(module):
 # plant's descriptor has 18 (three reactors' gains, leaks, kinetic activity
 # and contamination, the feed, the downstream rate, turnaround time, storage
 # volume and cooling capacity), and the latent must also say WHICH reactor a
-# fault is in.
-LATENT_DIM = 8
+# fault is in. Under POMDP, z also tracks hidden biochemical states (true Eth,
+# G, Cell, inhibitors, lot titers) across reactors, so it uses 16 dimensions.
+LATENT_DIM = 16 if POMDP_MODE else 8
 LOG_STD_MIN, LOG_STD_MAX = -5.0, 2.0
 PRE_TANH_CLIP = 9.0
 LOG_ALPHA_MIN, LOG_ALPHA_MAX = -5.0, 3.0

@@ -16,6 +16,7 @@ export OMP_NUM_THREADS=4
 # Every job writes to policy/<tag>/ and results/{log,plot}/<tag>/ (the
 # five-reactor study under five_reactor/), so one tag ties the steps together.
 export PLANT_RUN_TAG="${PLANT_RUN_TAG:-fair5}"
+export PLANT_POMDP="${PLANT_POMDP:-0}"
 # GPU memory cap for the process, in GiB: 14 GiB = 15.0 GB. Training measured
 # ~1.6 GB, so the cap only turns a runaway into an error.
 export PLANT_GPU_MEM_GB=14
@@ -41,5 +42,5 @@ kinetic_current() {
 }
 
 banner() {
-    python -c "import os, torch; print('cuda:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '-', '| cpus usable:', len(os.sched_getaffinity(0)), '| run tag:', os.environ['PLANT_RUN_TAG'], '| workers:', os.environ.get('PLANT_HELDOUT_WORKERS'))"
+    python -c "import os, torch; print('cuda:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '-', '| cpus usable:', len(os.sched_getaffinity(0)), '| run tag:', os.environ['PLANT_RUN_TAG'], '| pomdp:', os.environ.get('PLANT_POMDP', '0'), '| workers:', os.environ.get('PLANT_HELDOUT_WORKERS'))"
 }

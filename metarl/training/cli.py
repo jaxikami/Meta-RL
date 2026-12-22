@@ -56,6 +56,7 @@ import os
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import (MIN_HARVEST_TITER, MIN_PRODUCT_TITER,
                                MAX_HEAT_LOAD, N_REACTORS, S_MAX, S_MIN)
+from metarl.env.pomdp import POMDP_MODE
 from metarl.apn.constants import KINETIC_PATH
 from metarl.agent.common import LATENT_DIM
 from metarl.training.config import (MODE, SEED, USE_FILM, AUX_MODE,
@@ -74,6 +75,7 @@ def main(argv):
           f"mode={mode}   seed={SEED}   policy_dir={POLICY_DIR}   "
           f"log_dir={LOG_DIR}")
     print(f"latent_dim={LATENT_DIM}  film={USE_FILM}  aux={AUX_MODE}  "
+          f"pomdp={'on' if POMDP_MODE else 'off'}  "
           f"specs: harvest {MIN_HARVEST_TITER:.0f} / purity "
           f"{MIN_PRODUCT_TITER:.0f} g/L; storage {S_MIN:.0f}..{S_MAX:.0f} kg; "
           f"heat load <= {MAX_HEAT_LOAD:.0f} kg CO2/h")

@@ -12,7 +12,8 @@ import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import (N_REACTORS, I_ETH, R_STAGE,
-                               R_STORAGE, REACTOR_OBS_DIM)
+                               R_STORAGE, REACTOR_OBS_DIM, SPECIES_IDX)
+from metarl.env.pomdp import POMDP_MODE
 
 # ─── Observation layout (see config) ──────────────────────────────────────────
 STATE_DIM = N_REACTORS * REACTOR_OBS_DIM               # 84
@@ -22,7 +23,10 @@ ACTION_DIM = N_REACTORS * ACTION_DIM_PER_REACTOR       # 12
 # trained on the old meaning are refused.
 # v2: the Fermentation-PPO observation (rows of 28, species observed, no lot
 # or off-gas channels).
-OBS_LAYOUT_VERSION = 2
+# v3: biorefinery POMDP (PLANT_POMDP=1; 10 unmeasured species zeroed, assay
+# age in ch 0, noisy off-gas CER in ch 11, sparse delayed noisy G/X/Cell/Eth,
+# noisy levels).
+OBS_LAYOUT_VERSION = 3 if POMDP_MODE else 2
 
 
 def reactor_channel(i, offset):
@@ -56,8 +60,15 @@ def reactor_action(i, k):
 # Per reactor, the observation channels of its stage one-hot, shape (N, 5).
 STAGE_CHANNELS = np.array([[reactor_channel(i, R_STAGE + s) for s in range(5)]
                            for i in range(N_REACTORS)], dtype=np.intp)
-# Each reactor's broth ethanol channel.
+# Each reactor's broth ethanol, glucose, cell and furfural channels in the
+# full 28-channel state (and in the privileged state).
 ETHANOL_CHANNELS = tuple(reactor_channel(i, I_ETH) for i in range(N_REACTORS))
+GLUCOSE_CHANNELS = tuple(reactor_channel(i, SPECIES_IDX["G"])
+                         for i in range(N_REACTORS))
+CELL_CHANNELS = tuple(reactor_channel(i, SPECIES_IDX["Cell"])
+                      for i in range(N_REACTORS))
+FURFURAL_CHANNELS = tuple(reactor_channel(i, SPECIES_IDX["F"])
+                          for i in range(N_REACTORS))
 # Each reactor's lot mean titer in the privileged state.
 LOT_TITER_PRIV_CHANNELS = tuple(PRIV_LOT_TITER + i for i in range(N_REACTORS))
 

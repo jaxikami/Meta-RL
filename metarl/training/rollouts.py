@@ -37,7 +37,7 @@ def collect_rollout(env, agent, replay, task_id, task, add_to_replay=True,
     agent.clear_z()
 
     total_r, total_v, steps = 0.0, 0, 0
-    step_rewards, acted_on, led_to, acted = [], [], [], []
+    step_rewards, acted_on, apn_acted_on, led_to, acted = [], [], [], [], []
     store_priv = (add_to_replay and replay is not None
                   and getattr(replay, "priv_dim", 0) > 0)
     priv = env.privileged_state() if store_priv else None
@@ -52,6 +52,11 @@ def collect_rollout(env, agent, replay, task_id, task, add_to_replay=True,
             # action, counting a consequence-only fault from its first alarm.
             fault = env.fault_label()
             safe_a, _ = agent.select_action(state, deterministic=False)
+            apn_o = getattr(agent, "_last_apn_obs", None)
+            apn_o = state if apn_o is None else apn_o.copy()
+            apn_acted_on.append(apn_o)
+            if replay is not None and hasattr(replay, "apn_obs"):
+                replay.apn_obs.append(apn_o)
             next_state, r, done, info = env.step(safe_a)
             agent.observe_step(next_state, info)
             acted.append(safe_a)
@@ -76,7 +81,7 @@ def collect_rollout(env, agent, replay, task_id, task, add_to_replay=True,
         agent.gate_floor = None
     agent.observe_rewards(step_rewards)
     agent.observe_obs(np.stack(acted_on), next_observations=np.stack(led_to))
-    agent.observe_episode(np.stack(acted_on), np.stack(acted))
+    agent.observe_episode(np.stack(apn_acted_on), np.stack(acted))
     return total_r, total_v, steps
 
 
@@ -86,6 +91,7 @@ class TransitionRecorder:
     def __init__(self, priv_dim=0):
         self.priv_dim = int(priv_dim)
         self.items = []
+        self.apn_obs = []
 
     def add(self, *args, **kwargs):
         self.items.append((args, kwargs))
@@ -109,11 +115,13 @@ def collect_episode_record(env, agent, task_id, task, schedule, seed):
     r, v, steps = collect_rollout(env, agent, rec, task_id, task,
                                   schedule=list(schedule))
     obs = np.stack([a[1] for a, _ in rec.items])
+    apn_obs = np.stack(rec.apn_obs) if rec.apn_obs else obs
     next_obs = np.stack([a[4] for a, _ in rec.items])
     proj = agent.proj_counts()
     agent.proj_stats(reset=True)
     return {"reward": r, "violations": v, "steps": steps,
-            "transitions": rec.items, "obs": obs, "next_obs": next_obs,
+            "transitions": rec.items, "obs": obs, "apn_obs": apn_obs,
+            "next_obs": next_obs,
             "rewards": [float(a[3]) for a, _ in rec.items], "proj": proj}
 
 
@@ -128,7 +136,7 @@ def ingest_episode_record(agent, replay, rec):
         replay.add(*args, **kwargs)
     agent.observe_rewards(rec["rewards"])
     agent.observe_obs(rec["obs"], next_observations=rec["next_obs"])
-    agent.observe_episode(rec["obs"],
+    agent.observe_episode(rec.get("apn_obs", rec["obs"]),
                           np.stack([a[2] for a, _ in rec["transitions"]]))
     agent.add_proj_counts(rec["proj"])
     return rec["reward"], rec["violations"], rec["steps"]
@@ -145,7 +153,14 @@ def _start_episode(env, agent, task, disturbance, index=0, keep_states=False):
     agent.gate_floor = None
     apply_fault_schedule(env, disturbance, index)
     env.set_task(task)
-    state = env.reset()
+    prev_seed = getattr(env, "sensor_seed", None)
+    if getattr(env, "pomdp", False):
+        env.sensor_seed = 100003 + int(index)
+    try:
+        state = env.reset()
+    finally:
+        if getattr(env, "pomdp", False):
+            env.sensor_seed = prev_seed
     agent.clear_z()
     return {"state": state, "done": False, "info": {}, "total_r": 0.0,
             # The shield's counters at the start, so the episode's own are
@@ -313,7 +328,7 @@ def scenario_rollouts(env, agent, task, schedules, z_mode="mean", index=0):
     prev_mode = agent.z_mode
     try:
         agent.z_mode = z_mode
-        ep = _start_episode(env, agent, task, None)
+        ep = _start_episode(env, agent, task, None, index=index)
         snaps = {}
         for t in sorted({f for f in firsts if f is not None}):
             _advance(env, agent, ep, stop_at=t)

@@ -1951,6 +1951,81 @@ def check_cerl_stages():
           "a missing stage trains first; both refine the shared shield)")
 
 
+def check_pomdp():
+    """Biorefinery POMDP sensor model, nominal soft-sensor and branched parity."""
+    from metarl.apn.apn import MultiHeadAPN
+    from metarl.env.pomdp import (POMDP_UNMEASURED_CHANNELS, POMDP_AGE_CHANNEL,
+                                  POMDP_CER_CHANNEL, ASSAY_DELAY)
+    env = PlantFermentationEnv(max_steps=120, pomdp=True)
+    env.reset_lambdas_per_episode = True
+    env.set_task(nominal_task())
+    env.sensor_seed = 42
+    o0 = env.reset()
+    assert np.array_equal(o0, env.observe()), "observe() must be idempotent"
+    rows0 = o0.reshape(N_REACTORS, REACTOR_OBS_DIM)
+    assert np.all(rows0[:, list(POMDP_UNMEASURED_CHANNELS)] == 0.0)
+    assert np.all(rows0[:, POMDP_AGE_CHANNEL] == 0.0)
+    # privileged_state carries the exact underlying MDP observation, not the
+    # masked/noisy POMDP observation.
+    priv0 = env.privileged_state()
+    assert np.allclose(priv0[:STATE_DIM], env.get_state_norm().reshape(-1))
+    # Step forward and verify unmeasured channels stay zero while CER > 0 and
+    # assay age climbs before the delayed assay arrives.
+    ages_seen = []
+    cer_max = 0.0
+    for step in range(1, 10):
+        o, _, done, _ = env.step(apply_stage_mask_np(o0, _pol_open_loop(o0)))
+        r = o.reshape(N_REACTORS, REACTOR_OBS_DIM)
+        assert np.all(r[:, list(POMDP_UNMEASURED_CHANNELS)] == 0.0)
+        ages_seen.append(float(r[0, POMDP_AGE_CHANNEL]))
+        cer_max = max(cer_max, float(r[:, POMDP_CER_CHANNEL].max()))
+        o0 = o
+        if done:
+            break
+    assert cer_max > 0.01, f"expected positive online CER, got {cer_max}"
+    assert max(ages_seen) > 0.0 and any(a == 0.0 for a in ages_seen[ASSAY_DELAY:])
+    # Agent with NominalSoftSensor + APN: binary backoff only (no exact-depth
+    # cap calibration), valid training update and refiner, bit-identical
+    # branched vs from-scratch rollouts.
+    agent = PEARLAgent(STATE_DIM, ACTION_DIM, use_context=True,
+                       apn=MultiHeadAPN().to(device),
+                       critic_task_context=True,
+                       critic_privileged_dim=PRIVILEGED_STATE_DIM,
+                       pomdp=True)
+    rep = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
+                                priv_dim=PRIVILEGED_STATE_DIM)
+    env.sensor_seed = None
+    collect_rollout(env, agent, rep, 0, nominal_task())
+    assert agent._last_apn_obs is not None and agent._last_apn_obs.shape == (STATE_DIM,)
+    # NominalSoftSensor populates non-zero internal chemistry for the APN.
+    est_rows = agent._last_apn_obs.reshape(N_REACTORS, REACTOR_OBS_DIM)
+    assert float(est_rows[:, :15].sum()) > 0.1
+    # POMDP observe_step backs off on binary alarm without exact-depth floor.
+    agent.observe_step(o0, {"violation_counts": {3: 1},
+                            "storage_overflow_violation": 0.25})
+    assert agent._shield_backoff.offsets()[3] > 0.0
+    assert agent._shield_backoff.floor[3] == 0.0
+    st = agent.update(rep, meta_batch=1, batch_size=8, context_size=CTX,
+                      min_buffer=1)
+    assert np.isfinite(st["actor_loss"]) and np.isfinite(st["safety_loss"])
+    # Branched rollouts match from-scratch deterministic rollouts bit-for-bit.
+    task = sample_task(np.random.default_rng(7))
+    faults = (("leak", 0.01, "rotate"), ("toxin_spike", 6.5, "rotate"))
+    onset = 60
+    rows = branched_rollouts(env, agent, task, faults, onset, index=2)
+    for k, f in enumerate(faults):
+        sched = [{"kind": f[0], "onset": onset, "magnitude": f[1],
+                  "reactor": resolve_reactor(f[0], f[2], 2)}]
+        scratch = rollout_deterministic(env, agent, task, disturbance=sched,
+                                        index=2)
+        for key in ("reward", "violations", "on_spec_ethanol", "score"):
+            assert scratch[key] == rows[k + 1][key], (f, key, scratch[key],
+                                                      rows[k + 1][key])
+    print("  POMDP OK (10 species masked, noisy CER & levels, delayed assays; "
+          "NominalSoftSensor + binary L3 + exact priv critic; branched = "
+          "from-scratch bit-for-bit)")
+
+
 def main():
     t0 = time.time()
     print("=" * 70 + "\nPLANT SMOKE TEST\n" + "=" * 70)
@@ -1986,6 +2061,7 @@ def main():
     check_cerl_stages()
     check_training_mismatch()
     check_branched_rollouts_and_pool()
+    check_pomdp()
     print(f"\nALL SMOKE CHECKS PASSED ({time.time() - t0:.0f}s)")
 
 

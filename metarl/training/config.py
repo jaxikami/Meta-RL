@@ -8,7 +8,10 @@ evaluation scenarios, checkpoint selection, warm start and output paths.
 import os
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.layout import LOT_TITER_PRIV_CHANNELS, ACTION_DIM
+from metarl.env.layout import (LOT_TITER_PRIV_CHANNELS, ETHANOL_CHANNELS,
+                               GLUCOSE_CHANNELS, CELL_CHANNELS,
+                               FURFURAL_CHANNELS, ACTION_DIM)
+from metarl.env.pomdp import POMDP_MODE
 from metarl.env.disturbances import EVAL_ONSET
 # Re-exported for evaluate, tasks and the smoke test.
 from metarl.env.disturbances import (  # noqa: F401
@@ -129,12 +132,20 @@ APN_ADAPTATION = True
 # simulation-only information; results under it must be reported as such.
 USE_FILM = True
 AUX_MODE = "task"
-AUX_WEIGHT = 10.0
+AUX_WEIGHT = 15.0 if POMDP_MODE else 10.0
 AUX_SAMPLE_FRAC = 0.1
 # Privileged-state channels the aux head also regresses from z: each
-# reactor's lot mean titer (/ 150 g/L; 0.5 at the purity spec), the quality
-# state the observation does not carry.
-META_AUX_STATE_TARGETS = tuple((c, 0.35, 0.2) for c in LOT_TITER_PRIV_CHANNELS)
+# reactor's lot mean titer (/ 150 g/L; 0.5 at the purity spec), plus in POMDP
+# mode the true current broth ethanol, glucose, viable biomass and furfural
+# inhibitor channels that the sensor model delays or masks.
+META_AUX_STATE_TARGETS = (
+    tuple((c, 0.35, 0.2) for c in LOT_TITER_PRIV_CHANNELS)
+    + ((tuple((c, 0.35, 0.25) for c in ETHANOL_CHANNELS)
+        + tuple((c, 0.25, 0.25) for c in GLUCOSE_CHANNELS)
+        + tuple((c, 0.30, 0.20) for c in CELL_CHANNELS)
+        + tuple((c, 0.10, 0.20) for c in FURFURAL_CHANNELS))
+       if POMDP_MODE else ())
+)
 
 # ─── Networks (SHARED by every arm) ──────────────────────────────────────────
 # Token networks (agent.networks): each reactor is a token of its observation
@@ -170,8 +181,8 @@ NET_ENCODER_LAYER_NORM = True
 # same latent width, the context encoder and the aux / fault-kind heads are
 # all meta adds (~2% of its parameters; see README "Networks"). 128 is the
 # lean study's encoder width.
-NET_ENCODER_HIDDEN = 128
-NET_HEAD_HIDDEN = 128
+NET_ENCODER_HIDDEN = 256 if POMDP_MODE else 128
+NET_HEAD_HIDDEN = 256 if POMDP_MODE else 128
 NET_WEIGHT_DECAY = 1e-2
 
 # ─── Disturbances in the META-TRAINING task distribution ─────────────────────
@@ -468,7 +479,7 @@ EARLY_STOP_DIVERGE_MIN_CHECKS = 15
 
 # ─── SAC / encoder schedule ───────────────────────────────────────────────────
 ALPHA_MIN = 0.15
-META_KL_LAMBDA = 0.05
+META_KL_LAMBDA = 0.02 if POMDP_MODE else 0.05
 # The critic already reads the true task descriptor, so z's Bellman gradient
 # taught the encoder little. In the 810-iteration run the actor loss reached
 # +166, the critic loss 18, the KL 28 and |z| 1.9 together at iterations 383-412
@@ -532,7 +543,12 @@ META_EXPLORE_NOISE_BETA = 1.0
 # a deterministic action never reads) train: the actor equals saferl's at
 # z = 0, and any departure from it is a function of z, as the manuscript
 # states ("adapts only through z").
-META_Z_ONLY_ADAPT = True
+# Under POMDP_MODE (PLANT_POMDP=1), the frozen nominal trunk never saw
+# unmeasured inhibitors, dilution or stale assays, so we unfreeze the actor
+# trunk + FiLM (keeping ReactorHistory frozen from nominal saferl, with
+# L2-SP decay and AdaptGate) and train via asymmetric SAC rather than
+# random-subspace ES or per-kind gate masking.
+META_Z_ONLY_ADAPT = not POMDP_MODE
 # The actor's update reads the posterior mean, as deployment does. A sample
 # carried a per-dimension noise about equal to the spread of the means
 # across tasks (fair2: post SD 0.42-0.50, spread 0.47-0.77), which by
@@ -543,7 +559,7 @@ META_ACTOR_Z_MEAN = True
 # undisturbed plant, so the actor acts at deployment only after a detected
 # fault, while ~70% of the training transitions are unlabelled (30% of the
 # episodes undisturbed, the rest before their onset). 1 weighs all alike.
-META_ACTOR_NOMINAL_WEIGHT = 0.25
+META_ACTOR_NOMINAL_WEIGHT = 0.15 if POMDP_MODE else 0.25
 # AdamW decay of the actor's FiLM weights toward zero (saferl's policy) under
 # META_Z_ONLY_ADAPT. Undecayed (fair6), they drifted to RMS 0.3 (max 2.4) in
 # 1,000 iterations following critic noise: the critic rated the corrected
@@ -560,13 +576,14 @@ META_FILM_DECAY = 1.0
 # correction gained ~2.5% on leaks and lost up to 4.4% on storage, toxin and
 # kinetics faults, and the shared score hid both. A check that would become
 # the best is confirmed with the mask on before it is selected.
-META_GATE_BY_KIND = True
+META_GATE_BY_KIND = not POMDP_MODE
 # After the warm-up, learn the actor's FiLM weights from paired plant
 # branches (metarl/training/es.py) instead of the critic's gradient, which
 # could not rank the correction's small action changes (fair6). The SAC
 # updates, the encoder, the gate and the classifier stop with the warm-up:
-# what the correction reads holds still while it is learned.
-META_ACTOR_ES = True
+# what the correction reads holds still while it is learned. Disabled under
+# POMDP_MODE, where the asymmetric critic has a strong signal over faults.
+META_ACTOR_ES = not POMDP_MODE
 # Random directions the FiLM weights move in (of 12,288).
 META_ES_SUBSPACE = 256
 # Perturbation scale in subspace coordinates: a basis column has unit norm,

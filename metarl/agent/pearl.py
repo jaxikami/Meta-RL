@@ -98,7 +98,8 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                  fault_cls_weight=0.0, train_gate_open=False,
                  encoder_update_every=1, history_hidden=256,
                  history_layers=2, history_attn_dim=64, history_attn_heads=4,
-                 history_skip=128, head_hidden=256, critic_detach_z=False):
+                 history_skip=128, head_hidden=256, critic_detach_z=False,
+                 pomdp=False):
         """Initialise the agent.
 
         Arguments are the lean agent's, plus the token networks' shape:
@@ -174,7 +175,7 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         self.use_context = use_context
         self.use_safeguard = use_safeguard
         self._init_shield(apn, apn_penalty_weight, apn_safety_grad_weight,
-                          apn_hard_project, apn_adaptation)
+                          apn_hard_project, apn_adaptation, pomdp=pomdp)
         self.use_film = use_film
         self.aux_mode = aux_mode if use_context else "none"
         self.aux_weight = float(aux_weight)

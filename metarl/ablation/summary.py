@@ -11,9 +11,9 @@ import numpy as np
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.training import config as cfg
 from metarl.training.metrics import _paired_delta, _verdict_sign
-from metarl.ablation_plots import CURVE_KEYS, plot_curves, plot_final
-from metarl.ablation_configs import ALL_CONFIGS, REFERENCE, config_label
-from metarl.ablation_run import _read_json
+from metarl.ablation.figures import CURVE_KEYS, plot_curves, plot_final
+from metarl.ablation.configs import ALL_CONFIGS, REFERENCE, config_label
+from metarl.ablation.run import _read_json
 
 
 DEPTH_NAMES = tuple(cfg.CONSTRAINT_NAMES[c] for c in cfg.DEPTH_CONSTRAINTS)

@@ -1,12 +1,9 @@
-# Fermentation-PPO's environment and safety layer, ported verbatim:
-# tests/smoke_test.py checks these files still equal ../Fermentation-PPO/envs
-# and ../Fermentation-PPO/safety, so they are never fixed or reformatted here.
+# Files that share their code with ../Fermentation-PPO (tests/helpers.py,
+# SAME_CODE): not reformatted here.
 force-exclude = true
 extend-exclude = [
     "metarl/env/kinetics.py",
     "metarl/env/disturbances.py",
-    "metarl/env/plant.py",
-    "metarl/env/safe.py",
     "metarl/apn/constants.py",
     "metarl/apn/kinetic.py",
     "metarl/apn/apn.py",

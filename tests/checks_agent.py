@@ -4,9 +4,10 @@
 import numpy as np
 import torch
 
-from metarl.env.config import (N_REACTORS, nominal_task, TASK_CONTEXT_DIM, R_MASS)
-from metarl.env.layout import (STATE_DIM, ACTION_DIM, DEFAULT_MASKED_ACTION, stage_mask_np,
-                               reactor_channel)
+from metarl.env.config import (N_REACTORS, nominal_task, TASK_CONTEXT_DIM,
+                               R_MASS)
+from metarl.env.layout import (STATE_DIM, ACTION_DIM, DEFAULT_MASKED_ACTION,
+                               stage_mask_np, reactor_channel)
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.env.fault_tracking import N_ALARMS
 from metarl.agent.common import device, NET

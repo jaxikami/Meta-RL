@@ -11,7 +11,8 @@ from metarl.env.step_events import DEPTH_GAIN
 from metarl.agent.replay import MultiTaskReplayBuffer
 from metarl.training.arms import _build_agent
 from metarl.training.tasks import make_env, make_task_pool, resolve_reactor
-from metarl.training.scenarios import eval_fault_scenarios, eval_tier_scenarios
+from metarl.evaluation.scenarios import (eval_fault_scenarios,
+                                         eval_tier_scenarios)
 from metarl.training.rollouts import (rollout_deterministic, _start_episode,
                                       _advance, _episode_metrics,
                                       branched_rollouts, scenario_rollouts,

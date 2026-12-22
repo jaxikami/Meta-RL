@@ -8,8 +8,9 @@ import os
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.plots import (PLOT_INK, PLOT_INK2, PLOT_SURFACE, _pyplot,
-                                   _style_ax, scenario_label)
+from metarl.evaluation.scenarios import scenario_label
+from metarl.plot_style import (PLOT_INK, PLOT_INK2, PLOT_SURFACE, _pyplot,
+                               _style_ax)
 
 # One accent series against a gray reference.
 _REF = "#898781"

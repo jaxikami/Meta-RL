@@ -18,7 +18,7 @@ from metarl.training import fault_config as fault_cfg
 from metarl.training import config as cfg
 from metarl.training.tasks import (make_task_pool, resolve_reactor,
                                    draw_faults, apply_fault_schedule)
-from metarl.training.scenarios import eval_fault_scenarios
+from metarl.evaluation.scenarios import eval_fault_scenarios
 from tests.helpers import (T1, TIE_EXPECTED_KINDS, _pol_idle, _pol_deliberate,
                            _pol_open_loop, _raises, _run, _ppo_modules)
 
@@ -101,8 +101,8 @@ def _check_plant_model_mismatch(ref_info):
                                      N_MISMATCH_TERMS,
                                      calculate_rates_mismatch, flow_mismatch,
                                      integrate_rk4_mismatch, mismatch_matrix)
-    from metarl.training.scenarios import (eval_mismatch_scenarios,
-                                           scenario_groups)
+    from metarl.evaluation.scenarios import (eval_mismatch_scenarios,
+                                             scenario_groups)
     env = PlantFermentationEnv()
     prm = np.ascontiguousarray(env.params)
     c = np.random.default_rng(0).uniform(0.01, 60.0, (N_REACTORS, 15))

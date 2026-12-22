@@ -1,4 +1,8 @@
-"""The two arms (``ARMS``), their checkpoints and the agent each one runs."""
+"""The arms: the controllers that are compared (``ARMS``), and how each is built.
+
+An arm is a set of on/off switches (``ArmSpec``). ``_build_agent`` turns it into
+a ``PEARLAgent`` with the settings of ``config.py``.
+"""
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
@@ -14,23 +18,21 @@ class ArmSpec:
 
     def __init__(self, name, label, multitask, use_context, lagrangian,
                  action_mask, apn, blurb, warm_start=None):
-        """Record one arm's configuration.
-
+        """
         Args:
-            name: Arm key, used for checkpoint and log filenames.
-            label: Display label.
-            multitask: Train on the disturbed multi-task pool rather than the
-                single nominal task.
-            use_context: Enable the context encoder and latent z.
-            lagrangian: Enable the environment's dual multipliers (False:
-                fixed penalties instead).
-            action_mask: Enable the structural stage mask.
-            apn: Hard shield: executed actions are projected by the APN.
+            name: Key in ``ARMS`` and name of the checkpoint and log files.
+            label: Name in printed output.
+            multitask: Train on a new plant every episode, usually with a
+                fault (False: always the nominal plant).
+            use_context: Infer z (encoder, and with a warm start the gate).
+            lagrangian: Rising prices on broken limits (False: fixed
+                penalties).
+            action_mask: Lock the valves the recipe stage does not use.
+            apn: Correct unsafe actions with the shield.
             blurb: One-line description.
-            warm_start: Key of an arm whose trained checkpoint this arm starts
-                from. Its smoothed held-out score must beat the source's,
-                whose own weights are the fallback (a crash guard), and with
-                context it is gated (GATE_*).
+            warm_start: The arm whose trained weights this one starts from
+                (None: random weights). If training never beats that arm's
+                held-out score, its weights are kept.
         """
         self.name = name
         self.label = label
@@ -43,7 +45,7 @@ class ArmSpec:
         self.blurb = blurb
 
     def summary(self):
-        """Render the arm's switches as a one-line string."""
+        """The switches in one line, for printed output and logs."""
         on = lambda b: "on" if b else "off"                # noqa: E731
         s = (f"multitask={on(self.multitask)} z={on(self.use_context)} "
              f"lagrangian={on(self.lagrangian)} mask={on(self.action_mask)} "

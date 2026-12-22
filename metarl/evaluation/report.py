@@ -6,7 +6,7 @@ import numpy as np
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.training import config as cfg
 from metarl.training.arms import ARMS, ARM_ORDER
-from metarl.training.eval_stats import CORRECTED_METRICS
+from metarl.evaluation.stats import CORRECTED_METRICS
 from metarl.training.metrics import _fmt_delta, _fmt_delta_sci
 
 

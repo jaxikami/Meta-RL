@@ -9,7 +9,8 @@ tank, and work out production and operating costs.
 import numpy as np
 
 # ─── Local ─────────────────────────────────────────────────────────────────────
-from metarl.env.config import DISCHARGE_FLOOR_KG, UNLOAD_COMPLETE_KG
+from metarl.env.config import (CHARGE_MASS_KG, DISCHARGE_FLOOR_KG,
+                               INIT_CELL_CONC, UNLOAD_COMPLETE_KG)
 from metarl.env.kinetics import integrate_rk4
 from metarl.env.step_events import StepFlows
 
@@ -185,3 +186,49 @@ class PlantFlowsMixin:
         )
         raw_mat_penalty_arr = np.full(self.n_reactors, raw_mat_penalty_global / self.n_reactors)
         return eff_penalty_arr, smoothing_penalty_arr, raw_mat_penalty_arr
+
+    @property
+    def lot_mean_titer(self):
+        """Mass-weighted mean titer of each reactor's lot in progress (0 if empty)."""
+        return np.where(self.lot_mass > 0.0,
+                        self.lot_eth / np.maximum(self.lot_mass, 1e-12), 0.0)
+
+    def _close_lot(self, i):
+        """Release or reject reactor ``i``'s lot in progress, then open an empty one.
+
+        Returns:
+            None when the lot is empty, else a dict with ``passed``,
+            ``shortfall`` (relative, >= 0) and ``clawback`` (production
+            reward to withdraw, >= 0).
+        """
+        if self.lot_mass[i] <= 0.0:
+            return None
+        spec = self.min_product_titer
+        shortfall = max(0.0, (spec - self.lot_eth[i] / self.lot_mass[i]) / spec)
+        passed = shortfall <= 0.0
+        clawback = 0.0
+        if passed:
+            self.on_spec_eth += float(self.lot_eth[i])
+            self.lots_passed += 1
+        else:
+            self.lots_failed += 1
+            clawback = float(self.lot_prod_reward[i])
+        self.lot_mass[i] = self.lot_eth[i] = self.lot_prod_reward[i] = 0.0
+        return {"passed": passed, "shortfall": shortfall, "clawback": clawback}
+
+    def _compute_total_tracked_mass(self):
+        """Everything in the plant, in kg: reactors, tank and feedstock left."""
+        return float(np.sum(self.M) + self.S_mass + self.total_lf + self.total_c5)
+
+    def _reset_single_reactor(self, i):
+        """Recharge reactor ``i`` after its cleaning, for the next batch.
+
+        What is left in the vessel leaves the plant and a fresh charge comes
+        in; the mass balance counts the (signed) difference.
+        """
+        self.episode_mass_discharged += float(self.M[i]) - CHARGE_MASS_KG
+        self.M[i] = CHARGE_MASS_KG
+        self.C[i, :] = 0.0
+        self.C[i, self.idx['Cell']] = INIT_CELL_CONC
+        # A turnaround_delay fault stretches the charge, as the cleanup.
+        self.stage_credits[i] = self.base_credits[0] * self._turnaround_mult

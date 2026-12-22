@@ -202,7 +202,7 @@ CONSTRAINT_NAMES = {
 # The ones that measure how far past the limit the plant is.
 DEPTH_CONSTRAINTS = (1, 2, 3, 4, 7, 8, 9)
 
-# ─── z test (z_informativeness.py): the least values that pass ────────────────
+# ─── z test (evaluation/z_test.py): the least values that pass ────────────────
 Z_INFORM_MIN_SNR = 1.0
 Z_INFORM_MIN_ACTION_DELTA = 1e-3
 Z_INFORM_MIN_PRIOR_SENS = 1e-2

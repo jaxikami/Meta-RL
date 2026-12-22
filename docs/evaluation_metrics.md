@@ -5,7 +5,7 @@ how far and for how long constraints are exceeded. The **net production**
 $\Pi$ combines $B$ with output and actuator wear. Both are computed per
 episode in `metarl/training/metrics.py` (`violation_burden`,
 `net_production`) and reported in `eval.json` (`burden`, `score`, and their
-`*_per_ep` arrays). The figures are `compare_burden`, `compare_score` and
+`*_per_ep` arrays). The figures are `compare_tiers`, `compare_adapt` and
 `ablation_final`.
 
 ## 1. Violation burden
@@ -45,7 +45,7 @@ no depth, so they add nothing to $B$ and appear only in the event counts.
   and 6 leave it at 0.
 - $B$ grows with how long and how deep the exceedances are.
 - $B$ is additive over constraints and time, so it splits into
-  per-constraint parts. The stacked panel of `compare_burden` shows this
+  per-constraint parts. `compare_tier_burden_pie` shows this
   split.
 - $B$ is dimensionless, in limit-hours: one unit is one hour spent 100 %
   past a limit, or ten hours spent 10 % past it.
@@ -76,7 +76,7 @@ $\Pi$ is the episode's value at the reward's own exchange rates. It differs
 from the return in two ways. It drops the learned Lagrange multipliers,
 which differ between arms. It also drops the shaping terms (soft walls,
 barriers). That is why $\Pi$ can be compared across arms when the return
-cannot. The reward's raw-material term is left out because it is about
+cannot. The reward's raw-material term is left out because it is always about
 $10^{-7}$ kg per episode, against about $2\times10^6$ kg of wear.
 
 **Scale.** $\kappa G/\rho = 8\times10^6$ kg per unit of $B$. A nominal

@@ -137,26 +137,65 @@ def heldout_check(env, agent, tasks, pool=None, magnitudes=HELDOUT_MAGNITUDES):
     return out
 
 
-class Selection:
-    """The best held-out check: highest score among the feasible ones
-    (mean and worst-episode violations within SELECT_*), or the fewest
-    violations before any check was feasible."""
+class HeldoutChecks:
+    """A run's held-out checks: logged, and the best checkpoint saved.
 
-    def __init__(self):
+    Checks are ranked by the average score of the last few
+    (SELECT_SMOOTH_CHECKS). The best is the highest score among the feasible
+    ones (violations within SELECT_MAX_*) or, before any was feasible, the
+    fewest violations.
+    """
+
+    def __init__(self, spec, env, agent, workers, log):
+        self.spec, self.env, self.agent = spec, env, agent
+        self.workers, self.log = workers, log
+        self.tasks = (make_task_pool(cfg.HELDOUT_EVAL_TASKS,
+                                     seed=cfg.HELDOUT_TASK_SEED)
+                      + make_corner_tasks())
+        self.magnitudes = heldout_magnitudes(spec.name)
+        self.stopper = early_stopper(SELECT_MAX_VIOL, SELECT_MAX_WORST_VIOL,
+                                     EARLY_STOP_PATIENCE)
+        self.recent = deque(maxlen=max(1, cfg.SELECT_SMOOTH_CHECKS))
+        self.last = {"violations": float("nan"), "viol_worst": float("nan"),
+                     "m_mae": float("nan")}
         self.feasible, self.score, self.viol, self.iteration = (
             False, -float("inf"), float("inf"), None)
 
-    def consider(self, ho, it):
+    def run(self, it):
+        """One check after iteration ``it``; returns why to stop, or ""."""
+        def check(pool=None):
+            return heldout_check(self.env, self.agent, self.tasks, pool,
+                                 self.magnitudes)
+        ho = self.last = self.workers.call("held-out", check, check)
+        self.recent.append(ho["score"])
+        score = float(np.mean(self.recent))
+        self.log["heldout_iter"].append(it)
+        self.log["heldout_panel"].append(ho["panel"])
+        for k in HELDOUT_STATS:
+            self.log[f"heldout_{k}"].append(ho[k])
+        self.log["heldout_score_smoothed"].append(score)
+        if self._is_best(ho, score, it):
+            _save(self.agent, arm_paths(self.spec)[1])
+        stop, reason = self.stopper.should_stop(
+            it, ho["reward"], ho["violations"], ho["viol_worst"], score)
+        too_early = it < cfg.SCRATCH_MIN_ITERS and reason.startswith("plateaued")
+        return reason if stop and not too_early else ""
+
+    def _is_best(self, ho, score, it):
         ok = (ho["violations"] <= SELECT_MAX_VIOL
               and ho["viol_worst"] <= SELECT_MAX_WORST_VIOL)
-        better = ((ok and (not self.feasible or ho["score"] > self.score))
+        better = ((ok and (not self.feasible or score > self.score))
                   or (not ok and not self.feasible
                       and ho["violations"] < self.viol))
         if better:
             self.feasible = self.feasible or ok
-            self.score, self.viol, self.iteration = (ho["score"],
-                                                     ho["violations"], it)
+            self.score, self.viol, self.iteration = score, ho["violations"], it
         return better
+
+
+def _save(agent, path):
+    os.makedirs(cfg.POLICY_DIR, exist_ok=True)
+    agent.save(path)
 
 
 def _new_log(spec):
@@ -172,6 +211,24 @@ def _new_log(spec):
     return log
 
 
+def _print_setup(arm, env, agent):
+    """The run's header."""
+    print_header(SPECS[arm], env, agent, cfg.N_TRAIN_TASKS,
+                 cfg.META_COLLECT_EPISODES_PER_ITER)
+    if KNOWS_CHANGE[arm]:
+        print(f"  known change: {CHANGE_KIND} x m at hour "
+              f"{change_onset(env.max_steps)}, m ~ N({CHANGE_MEAN}, "
+              f"{CHANGE_TRAIN_SD}) in training; held-out m = "
+              f"{', '.join(f'{m:g}' for m in heldout_magnitudes(arm))}; "
+              f"from scratch, no gate")
+    else:
+        print("  no change in training or held-out selection (m = 1); from "
+              "scratch, no gate")
+    if agent.aux_target_weights is not None:
+        print(f"  aux: the downstream-draw entry weighted {AUX_DRAW_WEIGHT:g} "
+              f"(the other entries 1)")
+
+
 def train(iterations=None, arm=ARM):
     """Train one arm (meta5 or meta5u); returns the trained agent.
 
@@ -180,92 +237,49 @@ def train(iterations=None, arm=ARM):
         arm: ARM (knows the change) or ARM_UNAWARE (trained without it).
     """
     spec = SPECS[arm]
-    knows = KNOWS_CHANGE[arm]
-    magnitudes = heldout_magnitudes(arm)
     n_iters = cfg.META_ITERATIONS if iterations is None else int(iterations)
     seed_everything(cfg.SEED)
     env = make_arm_env(spec)
     agent = _build_agent(env, spec, train_apn_if_missing=True)
-    agent.enable_refiner(cfg.APN_REFINE_EVERY, cfg.APN_REFINE_EPISODES, seed=cfg.SEED)
-    if agent.aux is not None and AUX_DRAW_WEIGHT != 1.0:
+    agent.enable_refiner(cfg.APN_REFINE_EVERY, cfg.APN_REFINE_EPISODES,
+                         seed=cfg.SEED)
+    if AUX_DRAW_WEIGHT != 1.0:
         agent.set_aux_target_weight(CTX_DOWNSTREAM, AUX_DRAW_WEIGHT)
     replay = MultiTaskReplayBuffer(env.stateDim, env.actionDim)
     task_rng = np.random.default_rng(cfg.SEED + 2)
-    heldout = (make_task_pool(cfg.HELDOUT_EVAL_TASKS, seed=cfg.HELDOUT_TASK_SEED)
-               + make_corner_tasks())
-
-    print_header(spec, env, agent, cfg.N_TRAIN_TASKS,
-                  cfg.META_COLLECT_EPISODES_PER_ITER)
-    if knows:
-        print(f"  known change: {CHANGE_KIND} x m at hour "
-              f"{change_onset(env.max_steps)}, m ~ N({CHANGE_MEAN}, "
-              f"{CHANGE_TRAIN_SD}) in training; held-out m = "
-              f"{', '.join(f'{m:g}' for m in magnitudes)}; from scratch, no gate")
-    else:
-        print("  no change in training or held-out selection (m = 1); from "
-              "scratch, no gate")
-    if agent.aux_target_weights is not None:
-        print(f"  aux: the downstream-draw entry weighted {AUX_DRAW_WEIGHT:g} "
-              f"(the other entries 1)")
+    _print_setup(arm, env, agent)
     log = _new_log(spec)
-    workers = open_workers(spec)
+
+    pool = open_workers(spec)
     collector = _ChangeCollector(env, agent, replay, spec,
                                  lambda tid: sample_task(task_rng), None,
                                  np.random.default_rng(cfg.SEED + 1),
-                                 workers if cfg.COLLECT_IN_WORKERS else None)
-    collector.knows_change = knows
-    pool = Workers(workers, collector)
+                                 pool if cfg.COLLECT_IN_WORKERS else None)
+    collector.knows_change = KNOWS_CHANGE[arm]
+    workers = Workers(pool, collector)
     collector.finish(collector.start(
-        [t for t in range(cfg.N_TRAIN_TASKS) for _ in range(cfg.WARMUP_EPISODES_PER_TASK)]))
-    stopper = early_stopper(SELECT_MAX_VIOL, SELECT_MAX_WORST_VIOL,
-                            EARLY_STOP_PATIENCE)
-    best = Selection()
-    # Selection and early stopping read the mean score of the last checks
-    # (the parent study's SELECT_SMOOTH_CHECKS).
-    recent = deque(maxlen=max(1, cfg.SELECT_SMOOTH_CHECKS))
-    final_path, best_path = arm_paths(spec)
-    reward_hist, viol_hist = [], []
-    ho = {"violations": float("nan"), "viol_worst": float("nan"),
-          "m_mae": float("nan")}
+        [t for t in range(cfg.N_TRAIN_TASKS)
+         for _ in range(cfg.WARMUP_EPISODES_PER_TASK)]))
+    checks = HeldoutChecks(spec, env, agent, workers, log)
+    rewards, violations = [], []
 
     pbar = _trange(1, n_iters + 1)
+    show = getattr(pbar, "set_postfix", lambda *a, **kw: None)
     for it in pbar:
         agent.kl_lambda = cfg.META_KL_LAMBDA * min(1.0, it / cfg.KL_ANNEAL_ITERS)
         episodes, stats = collect_and_update(
             collector, [int(np.random.randint(cfg.N_TRAIN_TASKS))
                         for _ in range(cfg.META_COLLECT_EPISODES_PER_ITER)],
             lambda: run_updates(agent, replay, cfg.META_BATCH))
-        reward_hist += [r for r, _ in episodes]
-        viol_hist += [v for _, v in episodes]
-        avg_r = float(np.mean(reward_hist[-50:]))
-        avg_v = float(np.mean(viol_hist[-50:]))
+        rewards += [r for r, _ in episodes]
+        violations += [v for _, v in episodes]
+        avg_r = float(np.mean(rewards[-50:]))
+        avg_v = float(np.mean(violations[-50:]))
 
-        stop, reason = False, ""
+        stop = ""
         if it == 1 or it % cfg.HELDOUT_EVAL_EVERY == 0:
-            def check(p=None):
-                return heldout_check(env, agent, heldout, p, magnitudes)
-            ho = pool.call("held-out", check, check)
-            log["heldout_iter"].append(it)
-            log["heldout_panel"].append(ho["panel"])
-            for k in HELDOUT_STATS:
-                log[f"heldout_{k}"].append(ho[k])
-            recent.append(ho["score"])
-            ho_sel = dict(ho, score=float(np.mean(recent)))
-            log["heldout_score_smoothed"].append(ho_sel["score"])
-            if best.consider(ho_sel, it):
-                os.makedirs(cfg.POLICY_DIR, exist_ok=True)
-                agent.save(best_path)
-            if stopper is not None:
-                stop, reason = stopper.should_stop(
-                    it, ho["reward"], ho["violations"], ho["viol_worst"],
-                    ho_sel["score"])
-                # The parent study's floor for an arm trained from scratch.
-                if (stop and it < cfg.SCRATCH_MIN_ITERS
-                        and reason.startswith("plateaued")):
-                    stop = False
-        if not stop:
-            reason = time_budget_stop()
-            stop = bool(reason)
+            stop = checks.run(it)
+        stop = stop or time_budget_stop()
 
         if stats is not None:
             log["iter"].append(it)
@@ -273,32 +287,27 @@ def train(iterations=None, arm=ARM):
             log["avg_violations"].append(avg_v)
             for k in UPDATE_STATS:
                 log[k].append(stats.get(k, float("nan")))
-            if hasattr(pbar, "set_postfix"):
-                post = {"Rwd": f"{avg_r:.1f}", "Viol": f"{avg_v:.1f}",
-                        "hoV": f"{ho['violations']:.1f}",
-                        "hoW": f"{ho['viol_worst']:.0f}",
-                        "mErr": f"{ho['m_mae']:.3f}"}
-                if stopper is not None:
-                    post["Pat"] = stopper.patience_bar()
-                pbar.set_postfix(post)
+            show(Rwd=f"{avg_r:.1f}", Viol=f"{avg_v:.1f}",
+                 hoV=f"{checks.last['violations']:.1f}",
+                 hoW=f"{checks.last['viol_worst']:.0f}",
+                 mErr=f"{checks.last['m_mae']:.3f}",
+                 Pat=checks.stopper.patience_bar())
         if it % 100 == 0:
-            os.makedirs(cfg.POLICY_DIR, exist_ok=True)
-            agent.save(final_path)
+            _save(agent, arm_paths(spec)[0])
             _write_log(log, spec.label)
         if stop:
-            print(f"\n[early stop] {reason}")
-            log["stop_reason"] = reason
+            print(f"\n[early stop] {stop}")
+            log["stop_reason"] = stop
             break
 
-    pool.close()
-    os.makedirs(cfg.POLICY_DIR, exist_ok=True)
-    agent.save(final_path)
-    log["selected_iter"] = best.iteration
-    log["selected_feasible"] = best.feasible
+    workers.close()
+    _save(agent, arm_paths(spec)[0])
+    log["selected_iter"] = checks.iteration
+    log["selected_feasible"] = checks.feasible
     _write_log(log, spec.label)
-    print(f"[{spec.label}] selected iter {best.iteration} (held-out score "
-          f"{best.score:.4e}, {best.viol:.2f} violations"
-          + ("" if best.feasible else "; NEVER FEASIBLE: selected on "
+    print(f"[{spec.label}] selected iter {checks.iteration} (held-out score "
+          f"{checks.score:.4e}, {checks.viol:.2f} violations"
+          + ("" if checks.feasible else "; NEVER FEASIBLE: selected on "
              "violations alone, calibrate SELECT_MAX_*") + ")")
     from five_reactor.plots import plot_training
     plot_training(arm)

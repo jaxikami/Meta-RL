@@ -44,8 +44,9 @@ def warm_start(spec, agent, n_collect):
                   sum(p.numel() for p in agent.actor.parameters()
                       if p.requires_grad))
         print(f"  actor adapts {'only through z' if cfg.META_Z_ONLY_ADAPT else 'freely'}"
-              f" ({n_free:,} trainable parameters); its update reads "
-              f"the posterior mean, unlabelled transitions weigh {cfg.META_ACTOR_NOMINAL_WEIGHT:g}"
+              f" ({n_free:,} trainable parameters); its update reads the "
+              f"posterior mean, unlabelled transitions weigh "
+              f"{cfg.META_ACTOR_NOMINAL_WEIGHT:g}"
               + (f"; FiLM weights decay {cfg.META_FILM_DECAY:g} toward saferl"
                  if cfg.META_Z_ONLY_ADAPT and cfg.META_FILM_DECAY > 0.0 else ""))
     print(f"  warm start: {src}; actor held for {actor_warmup} "

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Step 13 (CPU, minutes): the schedule (Gantt) and control charts of CERL and
-# meta-RL on one evaluation task per scenario (metarl/training/trajectories.py).
+# meta-RL on one evaluation task per scenario (metarl/evaluation/trajectories.py).
 # Needs step 4 (eval.json and the checkpoints). By default it draws the three
 # scenarios with the largest mean paired gain, on their median-gain task
 # (a typical episode) and on their best one; name scenarios to draw others:

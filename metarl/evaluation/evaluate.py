@@ -9,16 +9,16 @@ from metarl.training import config as cfg
 from metarl.training.arms import (ARMS, ARM_ORDER, arm_paths, _build_agent,
                                   _load_preferring_best)
 from metarl.training.tasks import seed_everything, make_arm_env
-from metarl.training.eval_report import _print_corrected, _print_eval
-from metarl.training.eval_rows import _aggregate_rows, _scenario_rows, _z_label
-from metarl.training.eval_stats import (_corrected_summary, _eval_summary,
-                                        _tier_summary)
-from metarl.training.scenarios import (eval_scenarios, eval_task_pools,
-                                       scenario_groups)
-from metarl.training.z_informativeness import actor_z_sensitivity
+from metarl.evaluation.report import _print_corrected, _print_eval
+from metarl.evaluation.rows import _aggregate_rows, _scenario_rows, _z_label
+from metarl.evaluation.stats import (_corrected_summary, _eval_summary,
+                                     _tier_summary)
+from metarl.evaluation.scenarios import (eval_scenarios, eval_task_pools,
+                                         scenario_groups, scenario_probe)
+from metarl.evaluation.z_test import actor_z_sensitivity
 from metarl.training.logs import _json_default
-from metarl.training.plots import (plot_eval, plot_training_curves,
-                                   scenario_probe)
+from metarl.training.curves import plot_training_curves
+from metarl.evaluation.figures import plot_eval
 
 
 def evaluate():

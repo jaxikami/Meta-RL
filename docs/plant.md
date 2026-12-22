@@ -3,9 +3,8 @@
 What is simulated, what the agent sees and does, and what can go wrong. Terms
 are explained in the [README](../README.md#words-you-will-meet).
 
-The equations come from the sister project Fermentation-PPO
-(`metarl/env/kinetics.py`, `disturbances.py`, `plant.py`, `safe.py`), so both
-projects are compared on the same plant. `metarl/env/adapter.py` puts it
+The equations come from the sister project Fermentation-PPO, so
+both projects are compared on the same plant. `metarl/env/adapter.py` puts it
 behind the interface the agent uses.
 
 ## Equipment
@@ -94,12 +93,12 @@ The sum over the reactors of:
 | term | value |
 |---|---|
 | production | `+0.5` per 1e7 of ethanol harvested, taken back if the lot is rejected |
-| raw material | `−10 ×` the fraction of feedstock used |
+| raw material | meant to charge for feedstock, but [has no effect](design_notes.md#the-plant) |
 | violations | the constraint's current price × how far past the limit |
 | near a limit | small penalties before a limit is reached |
 | smoothness | `0.005 ×` the squared change of the flow commands |
 
-Exact formulas are in `metarl/env/safe.py`.
+Exact formulas are in `metarl/env/safe.py` and `plant_flows.py`.
 
 ## What varies between episodes
 

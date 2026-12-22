@@ -1,9 +1,12 @@
-"""The meta-gradient update (``LearningMixin``).
+"""One training update (``LearningMixin.update``), a soft actor-critic (SAC) step.
 
-The actor's per-reactor history features, then the critics (whose loss also
-trains the history module unless it is frozen), encoder, auxiliary head and
-gate detector, then the actor (with the APN's safety gradient and mapping
-penalty; it reads the history detached), then the temperature.
+    1. Draw past steps from the replay buffer, with z for each (windows.py).
+    2. ``_critic_step``: the critics learn to predict the reward to come; the
+       encoder, gate and helper heads learn to describe the plant.
+    3. ``_actor_step``: the actor moves toward actions the critics rate higher
+       and the shield would not have to correct; then the exploration
+       temperature is adjusted.
+    4. The slow copies of the critics (``critic_target``) follow a little.
 """
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
@@ -18,7 +21,7 @@ from metarl.agent.windows import WindowMixin
 
 
 class LearningMixin(WindowMixin):
-    """The meta-gradient update of ``PEARLAgent``."""
+    """The training update of ``PEARLAgent``."""
 
     @staticmethod
     def _critic_cond(z, ctx, priv):
@@ -27,7 +30,7 @@ class LearningMixin(WindowMixin):
 
     @torch.no_grad()
     def _decay_toward_source(self):
-        """Turn this step's AdamW decay into decay toward the loaded weights (L2-SP)."""
+        """Make weight decay pull toward the loaded weights instead of zero."""
         for group in self.actor_opt.param_groups:
             step = float(group["lr"]) * float(group.get("weight_decay", 0.0))
             if step == 0.0:
@@ -39,13 +42,17 @@ class LearningMixin(WindowMixin):
 
     def update(self, replay, meta_batch=4, batch_size=256, context_size=64,
                min_buffer=None, want_stats=True, train_actor=True):
-        """Run one meta-gradient step over a sample of tasks.
+        """Run one update on a sample of the stored episodes.
 
-        The sampled tasks are trained as ONE batch
-        (one optimizer step per network and one Polyak update), the critic
-        and encoder first (with the KL, auxiliary and gate losses), then the
-        actor (SAC loss, APN safety gradient and mapping penalty, all
-        gate-weighted behind the gate), then the temperature.
+        Args:
+            replay: The ``MultiTaskReplayBuffer``.
+            meta_batch: Parts of the buffer to draw from, used as one batch.
+            batch_size: Steps drawn from each part.
+            context_size: How many earlier steps the encoder may look back.
+            min_buffer: Steps a part needs before it is used (None:
+                ``batch_size``).
+            want_stats: Whether to return the diagnostics.
+            train_actor: Whether the actor learns too (not in its warm-up).
 
         Returns:
             Dict of scalar diagnostics (empty when ``want_stats`` is False),

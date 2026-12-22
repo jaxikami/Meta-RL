@@ -16,7 +16,7 @@ from metarl.training.rollouts import scenario_rollouts
 from metarl.training.workers import RolloutPool, gather
 from metarl.training.metrics import (latent_separability, gate_opening,
                                      gate_opening_in_stage, _finite_mean)
-from metarl.training.plots import scenario_probe
+from metarl.evaluation.scenarios import scenario_probe
 
 
 def _recovery_metrics(reward_traj, viol_traj, onset_outer, win=10):

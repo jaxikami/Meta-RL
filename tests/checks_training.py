@@ -15,11 +15,12 @@ from metarl.training import fault_config as fault_cfg
 from metarl.training.early_stopping import EarlyStopper
 from metarl.training.tasks import (make_env, make_task_pool, resolve_reactor,
                                    apply_fault_schedule)
-from metarl.training.scenarios import (eval_fault_scenarios,
-                                       eval_tier_scenarios, extreme_magnitude)
-from metarl.training.eval_stats import _eval_summary, _tier_summary
+from metarl.evaluation.scenarios import (eval_fault_scenarios,
+                                         eval_tier_scenarios,
+                                         extreme_magnitude)
+from metarl.evaluation.stats import _eval_summary, _tier_summary
 from metarl.training.heldout import tail_mean
-from metarl.training import plots
+from metarl.evaluation.figures import plot_eval
 
 
 def check_selection_logic():
@@ -134,7 +135,7 @@ def check_eval_tiers():
     tier 1 magnitudes lie past training, tier 2 is outside it; the tier
     summary counts."""
     from metarl.env.disturbances import ADDITIVE_DISTURBANCES
-    from metarl.training.scenarios import ablation_scenarios, eval_scenarios
+    from metarl.evaluation.scenarios import ablation_scenarios, eval_scenarios
     env = PlantFermentationEnv()
     env.set_task(nominal_task())
     tiers = eval_tier_scenarios(env.max_steps // 2, env.max_steps)
@@ -202,7 +203,7 @@ def check_eval_tiers():
     # The evaluation figures render from these numbers.
     with tempfile.TemporaryDirectory() as d:
         with mock.patch.object(cfg, "PLOT_DIR", d):
-            plots.plot_eval(res, tiers_out)
+            plot_eval(res, tiers_out)
         drawn = sorted(os.listdir(d))
     assert drawn == ["compare_adapt.png", "compare_tier_burden_pie.png",
                      "compare_tiers.png"], drawn

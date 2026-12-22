@@ -1,30 +1,22 @@
-"""The two-arm study (saferl vs meta): training, checkpoint selection, evaluation, figures.
+"""Settings and training. Read ``arms``, then ``train``.
 
-    cli                entry point (``python -m metarl <mode>``)
-    config             the study's settings
-    fault_config       its faults: training ranges, evaluation scenarios
-    arms               the arms, their checkpoints and agents
-    train              training one arm: the loop
-    warm_start         starting from another arm's checkpoint
-    collect            training episodes and each iteration's updates
-    es                 evolution strategies on the FiLM weights
-    heldout            held-out scores and the gate's fault kinds
-    selection          checkpoint selection from the held-out checks
-    early_stopping     plateau / divergence stopping
-    tasks              environments, task pools, fault schedules
-    rollouts           training and deterministic episodes
-    workers            worker processes for rollouts
-    evaluate           every arm on every scenario
-    scenarios          its task pools and scenarios
-    eval_rows          its episodes and per-scenario metrics
-    eval_stats         paired verdicts, tiers, corrected tests
-    eval_report        the printed report
-    z_informativeness  the z test
-    metrics            separability, gate openings, paired statistics
-    plots              figures
-    trajectories       schedule and control charts
-    logs               JSON logs
-    train_report       what a training run prints
+    config          all settings
+    fault_config    the faults of training and testing
+    arms            the controllers that are compared, and how each is built
+
+    train           the training loop of one arm
+    warm_start      starting from another arm
+    collect         training episodes and the updates of one iteration
+    es              how meta's actor learns after the warm-up
+    heldout         the regular held-out checks and their score
+    selection       keeping the best checkpoint
+    early_stopping  when to stop
+    logs, train_report, curves   JSON log, printed messages, figure
+
+    tasks           plants and faults drawn for an episode
+    rollouts        running episodes
+    workers         running them in parallel processes
+    metrics         violation burden, net production, statistics
 """
 
 import os

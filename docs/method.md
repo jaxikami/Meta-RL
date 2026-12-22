@@ -22,7 +22,8 @@ train_saferl` runs both.
 ## How `meta` acts
 
 1. **Encoder.** A recurrent network reads everything seen so far this episode
-   and outputs `z`, eight numbers that summarise what kind of plant this is.
+   and outputs `z`, eight numbers (16 on the partly hidden plant) that
+   summarise what kind of plant this is.
 2. **Gate.** A small detector reads `z` and outputs `g`, between 0 (nothing is
    wrong) and 1 (a fault is acting).
 3. **Action.** `a = saferl(s) + g · (actor(s, z) − saferl(s))`. While the gate
@@ -76,8 +77,8 @@ agent. It has seven heads, one per limit:
 
 ## Networks
 
-Both agents use the same networks. Sizes are the `NET_*` settings in
-`metarl/training/config.py`.
+Both agents use the same networks. Sizes are in `metarl/agent/common.py`
+(`NET`).
 
 | part | file in `metarl/agent/` | what it does |
 |---|---|---|
@@ -130,4 +131,4 @@ actor stays equal to `saferl`. What happens next depends on the mode:
 | gate opens for | only fault kinds where `meta` beat `saferl` on held-out checks | any detected fault |
 
 All settings that differ are listed together at the end of
-`metarl/training/config.py`.
+`metarl/training/config.py`, and the network sizes in `NET`.

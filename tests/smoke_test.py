@@ -1,55 +1,21 @@
-"""Fast CPU smoke test for the three-reactor meta-RL pipeline.
+"""Quick check of every part of the project, on the CPU, without real training.
 
-Exercises every code path -- shapes, wiring, constraints, storage, faults,
-token networks, the GRU posterior, warm start, adaptation gate, shield,
-branched and worker rollouts -- without real training, and asserts the design
-properties that must not silently regress:
+    python tests/smoke_test.py           # ends with "ALL SMOKE CHECKS PASSED"
+    python tests/smoke_test.py shield    # only some areas
 
-  * the environment IS Fermentation-PPO's: the ported modules equal its
-    ``envs/`` sources but for their import lines, and Safe PPO's environment
-    steps bit-identically to the original under every fault kind (skipped when ../Fermentation-PPO is absent);
-  * the observation layout: each token is its reactor's observation row; the
-    NumPy and Torch stage masks agree, and equal the environment's per row;
-  * pump gains and leaks are drawn per reactor; the nominal task leaves the
-    plant exactly as Fermentation-PPO builds it;
-  * a fixed-rate staggered recipe runs the nominal plant cleanly, scores
-    positive and outranks doing nothing (which runs the tank dry);
-  * mass is conserved exactly under leaks, storage draw and recharges;
-  * storage overflow (3) and underflow (4) fire, and the downstream_rate
-    fault changes the tank's draw;
-  * each batch is its own lot: a fault that rejects one reactor's lots leaves
-    the other reactors' released lots counted, and the reward keeps exactly
-    the value of the released product;
-  * a fault scheduled on one reactor changes only that reactor; plant-wide
-    kinds refuse a reactor; the training-only fault flag latches;
-  * the per-reactor violation events add up to the environment's counts;
-  * every fault kind hurts a scripted policy on at least one axis;
-  * the mismatched rate law equals kinetics.py at theta = 1, a term's
-    multiplier moves only the species that term feeds, nominal flow terms
-    leave the plant's flows alone and a mismatched actuator delivers its
-    characteristic, a mismatched task
-    leaves no trace on the next one, and every tier-3 case hurts a scripted
-    policy on at least one axis;
-  * the longest episode fits the recurrent encoder's training window;
-  * evaluation and held-out magnitudes lie strictly inside the meta-training
-    ranges;
-  * the online GRU posterior equals the training posterior; a warm-started
-    agent acts exactly as its saferl source for every z; behind a shut
-    adaptation gate it executes the source, behind an open one its actor;
-  * the APN is Fermentation-PPO's (its ported modules equal ``safety/``):
-    the projection never moves a stage-locked dimension and repairs a short
-    exact head, L3 raises a buffer on an alarm and resets each episode, and
-    the update trains the actor through the safety gradient;
-  * branched held-out rollouts equal from-scratch ones, and worker-process
-    rollouts match in-process ones.
+Each area is a file ``tests/checks_<area>.py``:
 
-The checks live in ``tests/checks_*.py``, one module per area, and each module
-runs in its own process, a few at a time. Every check starts from the same
-random state, so it does not depend on the checks before it.
+    env_plant   the plant: same numbers as Fermentation-PPO, observation,
+                masks, mass balance, storage, lots, reward
+    env_faults  every fault does what it should, and only that
+    agent       network shapes, memory, and training equal to acting
+    adaptation  starting meta from saferl, the gate, z, evolution strategies
+    shield      the shield repairs unsafe actions; the partly hidden plant
+    rollouts    branched and parallel episodes equal plain ones
+    training    arms, checkpoint selection, the final test's scenarios
 
-Run from the repository root:
-    python tests/smoke_test.py           # prints "ALL SMOKE CHECKS PASSED"
-    python tests/smoke_test.py shield    # one or more areas only
+The areas run in parallel processes. Every check starts from the same random
+state, so none depends on another.
 """
 
 import importlib

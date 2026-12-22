@@ -11,8 +11,8 @@ environment's flattened action.
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.config import (N_REACTORS, I_ETH, R_STAGE,
-                               R_STORAGE, REACTOR_OBS_DIM, SPECIES_IDX)
+from metarl.env.config import (N_REACTORS, I_ETH, R_STAGE, R_STORAGE,
+                               REACTOR_OBS_DIM, SPECIES_IDX)
 from metarl.env.pomdp import POMDP_MODE
 
 # ─── Observation layout (see config) ──────────────────────────────────────────

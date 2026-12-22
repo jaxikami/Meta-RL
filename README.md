@@ -125,25 +125,30 @@ $env:PLANT_RUN_TAG = "myrun"; $env:PLANT_SEED = 1
 | `metarl/env/` | the simulated plant, its faults and what the agent observes |
 | `metarl/apn/` | the shield |
 | `metarl/agent/` | the agent: networks, choosing actions, learning |
-| `metarl/training/` | the training loop, the tests and all settings |
+| `metarl/training/` | all settings and the training loop |
+| `metarl/evaluation/` | the final test, its statistics and figures |
+| `metarl/ablation/` | the test with parts of `meta` switched off |
 | `five_reactor/` | the second study |
-| `tests/` | the smoke test |
+| `tests/` | the smoke test: quick checks of every part |
 | `cluster/` | job scripts for long runs |
 | `docs/` | explanations |
+
+Each folder's `__init__.py` lists its files in a sentence each.
 
 Read in this order:
 
 1. [docs/plant.md](docs/plant.md): what is being controlled.
 2. [docs/method.md](docs/method.md): how the two agents work.
 3. `metarl/training/arms.py`: the arms in code.
-4. `metarl/training/train.py`: the training loop.
+4. `metarl/training/train.py`: the training loop (`TrainingRun`).
 5. `metarl/agent/learning.py`: one learning step.
 6. [docs/experiments.md](docs/experiments.md): what is tested and where the
    results go.
 
 [docs/design_notes.md](docs/design_notes.md) explains why settings have their
-values. Every setting is in `metarl/training/config.py` and
-`fault_config.py`.
+values. The settings are in `metarl/training/config.py`, the faults in
+`fault_config.py` next to it, and the network sizes in
+`metarl/agent/common.py` (`NET`).
 
 ## Before you change something
 

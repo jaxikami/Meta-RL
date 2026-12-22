@@ -9,8 +9,7 @@ import numpy as np
 from metarl.env.config import (N_REACTORS, nominal_task, sample_task, R_MASS,
                                R_STAGE, REACTOR_FLOW_SCALE)
 from metarl.env.layout import (STATE_DIM, ACTION_DIM, STORAGE_CHANNEL,
-                               apply_stage_mask_np,
-                               reactor_channel)
+                               apply_stage_mask_np, reactor_channel)
 from metarl.agent.pearl import PEARLAgent
 from metarl.training import config as cfg
 from metarl.training.rollouts import collect_rollout

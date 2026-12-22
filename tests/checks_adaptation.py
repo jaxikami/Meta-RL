@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from metarl.env.config import sample_task, TASK_CONTEXT_DIM
-from metarl.env.layout import (STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM)
+from metarl.env.layout import STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM
 from metarl.env.faults import DISTURBANCE_KIND_INDEX, N_DISTURBANCE_KINDS
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.common import device

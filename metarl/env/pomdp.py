@@ -32,10 +32,9 @@ import os
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.config import (
-    C_MAX_LIMITS, INIT_CELL_CONC, MAX_HEAT_LOAD, N_REACTORS, R_C5, R_LF,
-    R_MASS, R_STORAGE, SPECIES_IDX,
-)
+from metarl.env.config import (C_MAX_LIMITS, INIT_CELL_CONC, MAX_HEAT_LOAD,
+                               N_REACTORS, R_C5, R_LF, R_MASS, R_STORAGE,
+                               SPECIES_IDX)
 
 # "POMDP": partially observable Markov decision process.
 POMDP_MODE = os.environ.get("PLANT_POMDP", "0") == "1"

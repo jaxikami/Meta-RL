@@ -145,20 +145,33 @@ shield. With it, `meta` scored 6.2 % above `saferl`; with `saferl`'s shield,
 they are not a fair test against `saferl`. The ablation does use them, because
 all its variants trained on them.
 
-**`GATE_LOSS_WEIGHT`, `SELECT_FAULT_KINDS`.** The violation limits apply on
+**`SELECT_FAULT_KINDS`.** The violation limits apply on
 their own to leaks, pump errors and draw changes, because the plant's online
 readings show those, so an adaptive agent can avoid the violations.
 
 **The gate needs faults in training.** Without them `no_multitask` never
 opened it and matched `saferl` digit for digit.
 
+## The plant
+
+**The raw-material penalty does nothing.** Its formula
+(`_operating_penalties` in `metarl/env/plant_flows.py`) compares the feedstock
+left with itself, so it adds up to about 1e-14 per episode, where it was meant
+to add about 20 when all feedstock is used. Fermentation-PPO has the same
+code. It is kept because every result was trained with it. Fixing it changes
+the reward, so every agent would have to be trained again.
+
+**The plant comes from Fermentation-PPO** so that both projects can be
+compared. `plant.py` and `safe.py` are arranged differently here; the smoke
+test runs both plants side by side and compares every number.
+
 ## Networks
 
-**`NET_HISTORY_HIDDEN = 256`** is the Fermentation-PPO policy's size, so the
+**`history_hidden = 256`** (`NET` in `metarl/agent/common.py`) is the Fermentation-PPO policy's size, so the
 two projects compare methods rather than network sizes. A test with 64 to 384
 units predicted the lot quality and the heat load equally well.
 
-**`NET_ENCODER_HIDDEN = 128`.** Kept small so `saferl` and `meta` stay within
+**`encoder_hidden = 128`** (`NET`)**.** Kept small so `saferl` and `meta` stay within
 2 % of each other in size.
 
 ## The five-reactor plant

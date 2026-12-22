@@ -8,7 +8,8 @@ import torch
 
 from metarl.env.config import (N_REACTORS, nominal_task, sample_task,
                                TASK_CONTEXT_DIM, S_MAX, REACTOR_OBS_DIM)
-from metarl.env.layout import (STATE_DIM, ACTION_DIM, DEFAULT_MASKED_ACTION, apply_stage_mask_np)
+from metarl.env.layout import (STATE_DIM, ACTION_DIM, DEFAULT_MASKED_ACTION,
+                               apply_stage_mask_np)
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.common import device
 from metarl.agent.replay import MultiTaskReplayBuffer

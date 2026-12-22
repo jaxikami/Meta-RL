@@ -10,15 +10,18 @@ limit in ``safe.py``.
 import numpy as np
 
 # ─── Local ─────────────────────────────────────────────────────────────────────
-from metarl.env.config import (
-    BASE_CREDITS, C_C5_BASE, C_LF_BASE, C_MAX_LIMITS, CHARGE_MASS_KG,
-    DRY_FLOOR_KG, FC5_NORM, FLF_NORM, HEAT_LOAD_SCALE, INIT_CELL_CONC, INITIAL_C5, INITIAL_LF,
-    M_NORM, MAX_FLOW_OUT_REAC, MAX_HEAT_LOAD, MIN_HARVEST_TITER, MIN_PRODUCT_TITER,
-    N_INNER_STEPS, S_INITIAL, S_MAX, S_MIN, S_OUT_RATE, SPECIES_IDX, SPECIES_NAMES,
-    TIME_STEP_DURATION
-)
+from metarl.env.config import (BASE_CREDITS, C_C5_BASE, C_LF_BASE,
+                               C_MAX_LIMITS, CHARGE_MASS_KG, DRY_FLOOR_KG,
+                               FC5_NORM, FLF_NORM, HEAT_LOAD_SCALE,
+                               INIT_CELL_CONC, INITIAL_C5, INITIAL_LF, M_NORM,
+                               MAX_FLOW_OUT_REAC, MAX_HEAT_LOAD,
+                               MIN_HARVEST_TITER, MIN_PRODUCT_TITER,
+                               N_INNER_STEPS, S_INITIAL, S_MAX, S_MIN,
+                               S_OUT_RATE, SPECIES_IDX, SPECIES_NAMES,
+                               TIME_STEP_DURATION)
 from metarl.env.disturbances import DisturbanceMixin
-from metarl.env.kinetics import _ETA, _PH_G_FACTOR, _PH_X_FACTOR, calculate_rates_numba
+from metarl.env.kinetics import (_ETA, _PH_G_FACTOR, _PH_X_FACTOR,
+                                 calculate_rates_numba)
 from metarl.env.plant_flows import PlantFlowsMixin
 from metarl.env.step_events import StepEvents, merge_events
 
@@ -169,36 +172,7 @@ class FermentationPlant(PlantFlowsMixin, DisturbanceMixin):
         padding = np.full(size - arr.size, default_value, dtype=np.float64)
         return np.concatenate([arr, padding])
 
-    # ─── Lots, heat and mass ───────────────────────────────────────────────────
-
-    @property
-    def lot_mean_titer(self):
-        """Mass-weighted mean titer of each reactor's lot in progress (0 if empty)."""
-        return np.where(self.lot_mass > 0.0,
-                        self.lot_eth / np.maximum(self.lot_mass, 1e-12), 0.0)
-
-    def _close_lot(self, i):
-        """Release or reject reactor ``i``'s lot in progress, then open an empty one.
-
-        Returns:
-            None when the lot is empty, else a dict with ``passed``,
-            ``shortfall`` (relative, >= 0) and ``clawback`` (production
-            reward to withdraw, >= 0).
-        """
-        if self.lot_mass[i] <= 0.0:
-            return None
-        spec = self.min_product_titer
-        shortfall = max(0.0, (spec - self.lot_eth[i] / self.lot_mass[i]) / spec)
-        passed = shortfall <= 0.0
-        clawback = 0.0
-        if passed:
-            self.on_spec_eth += float(self.lot_eth[i])
-            self.lots_passed += 1
-        else:
-            self.lots_failed += 1
-            clawback = float(self.lot_prod_reward[i])
-        self.lot_mass[i] = self.lot_eth[i] = self.lot_prod_reward[i] = 0.0
-        return {"passed": passed, "shortfall": shortfall, "clawback": clawback}
+    # ─── Heat ─────────────────────────────────────────────────────────────────
 
     def heat_load(self):
         """Each reactor's CO2 evolution rate in kg/h, the heat-load proxy.
@@ -208,10 +182,6 @@ class FermentationPlant(PlantFlowsMixin, DisturbanceMixin):
         """
         rates = calculate_rates_numba(self.C, self.params)
         return rates[:, self.idx['CO2']] * self.M * HEAT_LOAD_SCALE
-
-    def _compute_total_tracked_mass(self):
-        """Everything in the plant, in kg: reactors, tank and feedstock left."""
-        return float(np.sum(self.M) + self.S_mass + self.total_lf + self.total_c5)
 
     # ─── Observation and stage mask ────────────────────────────────────────────
 
@@ -254,19 +224,6 @@ class FermentationPlant(PlantFlowsMixin, DisturbanceMixin):
         charge, cofeed = state_tensor[..., 16], state_tensor[..., 17]
         unload, clean = state_tensor[..., 19], state_tensor[..., 20]
         return torch.stack([1.0 - clean, charge + cofeed, cofeed, unload], dim=-1)
-
-    def _reset_single_reactor(self, i):
-        """Recharge reactor ``i`` after its cleaning, for the next batch.
-
-        What is left in the vessel leaves the plant and a fresh charge comes
-        in; the mass balance counts the (signed) difference.
-        """
-        self.episode_mass_discharged += float(self.M[i]) - CHARGE_MASS_KG
-        self.M[i] = CHARGE_MASS_KG
-        self.C[i, :] = 0.0
-        self.C[i, self.idx['Cell']] = INIT_CELL_CONC
-        # A turnaround_delay fault stretches the charge, as the cleanup.
-        self.stage_credits[i] = self.base_credits[0] * self._turnaround_mult
 
     # ─── One hour ──────────────────────────────────────────────────────────────
 

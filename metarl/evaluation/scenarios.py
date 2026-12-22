@@ -2,9 +2,9 @@
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.disturbances import (ADDITIVE_DISTURBANCES, EVAL_DISTURBANCES,
-                                     FAULT_PATTERNS,
-                                     EVAL_SPIKE_H, EVAL_GRADUAL_H,
-                                     EVAL_RECURRENT_WINDOWS, pattern_schedule)
+                                     FAULT_PATTERNS, EVAL_SPIKE_H,
+                                     EVAL_GRADUAL_H, EVAL_RECURRENT_WINDOWS,
+                                     pattern_schedule)
 from metarl.training import fault_config as fault_cfg
 from metarl.training.tasks import make_task_pool
 
@@ -152,3 +152,19 @@ def scenario_groups(scenarios):
     for name, sc in scenarios.items():
         groups.setdefault(id(sc["tasks"]), (sc["tasks"], []))[1].append(name)
     return list(groups.values())
+
+
+def scenario_label(name):
+    """A scenario's tick label."""
+    return name.replace("disturb_", "D ").replace("_", " ")
+
+
+def scenario_probe(name):
+    """The DISTURB_PROBES key traced on scenario ``name``, or None.
+
+    A kind's stepped scenario is traced: "<label>_extreme" in ``evaluate``
+    (a step at EVAL_ONSET), "<label>_step" in the ablation's grid.
+    """
+    label, _, pattern = name.rpartition("_")
+    return (label if pattern in ("step", "extreme") and label in fault_cfg.DISTURB_PROBES
+            else None)

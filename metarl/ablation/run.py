@@ -11,7 +11,7 @@ from metarl.training.arms import (arm_paths, _build_agent,
                                   _load_preferring_best, install_shared_shield)
 from metarl.training.logs import _json_default
 from metarl.training.train import train_with_sources
-from metarl.ablation_configs import (ALL_CONFIGS, COMPONENTS, REFERENCE,
+from metarl.ablation.configs import (ALL_CONFIGS, COMPONENTS, REFERENCE,
                                      _spec_of, config_label)
 
 
@@ -83,10 +83,11 @@ def evaluate_run(spec, n_episodes):
         Dict scenario name -> compact results.
     """
     from metarl.training.tasks import seed_everything, make_arm_env
-    from metarl.training.scenarios import (eval_task_pools, ablation_scenarios,
-                                           scenario_groups)
-    from metarl.training.eval_rows import (_scenario_rows, _aggregate_rows,
-                                           _z_label)
+    from metarl.evaluation.scenarios import (eval_task_pools,
+                                             ablation_scenarios,
+                                             scenario_groups)
+    from metarl.evaluation.rows import (_scenario_rows, _aggregate_rows,
+                                        _z_label)
     seed_everything(cfg.SEED)
     env = make_arm_env(spec)
     agent = _build_agent(env, spec)

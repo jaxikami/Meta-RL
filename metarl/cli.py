@@ -29,9 +29,10 @@ from metarl.agent.common import NET
 from metarl.training import config as cfg
 from metarl.training.arms import ARMS, ARM_ORDER
 from metarl.training.train import train_with_sources
-from metarl.training.evaluate import evaluate
-from metarl.training.plots import plot_eval, plot_training_curves
-from metarl.training.z_informativeness import z_informativeness
+from metarl.evaluation.evaluate import evaluate
+from metarl.evaluation.figures import plot_eval
+from metarl.training.curves import plot_training_curves
+from metarl.evaluation.z_test import z_informativeness
 
 
 def main(argv):
@@ -73,10 +74,10 @@ def main(argv):
                 tiers = json.load(f).get("tiers", {})
         plot_eval(results, tiers)
     elif mode == "report_eval":
-        from metarl.training.evaluate import report_eval
+        from metarl.evaluation.evaluate import report_eval
         report_eval()
     elif mode == "plot_trajectories":
-        from metarl.training.trajectories import plot_trajectories
+        from metarl.evaluation.trajectories import plot_trajectories
         plot_trajectories(argv[2:] or None)
     elif mode == "all":
         for a in ARM_ORDER:

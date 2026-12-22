@@ -22,8 +22,8 @@ import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 import five_reactor  # noqa: F401  (selects the layout before metarl loads)
-from metarl.training.plots import (PLOT_SURFACE, _moving_average, _pyplot,
-                                   _savefig, _style_ax)
+from metarl.plot_style import (PLOT_SURFACE, _moving_average, _pyplot,
+                               _savefig, _style_ax)
 from metarl.training import config as cfg
 from five_reactor.config import (ARM, ARM_UNAWARE, CHANGE_MEAN,
                                  CHANGE_TRAIN_SD, SUPPORT_SD)

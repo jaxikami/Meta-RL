@@ -26,10 +26,9 @@ from metarl.agent.history import token_index
 from metarl.training import config as cfg
 from metarl.training.tasks import make_env, apply_fault_schedule
 from metarl.training.heldout import violation_price
-from tests.helpers import (CTX, T1, SAME_CODE, _ROOT,
-                           PPO_ROOT, _clock, _pol_idle, _pol_deliberate,
-                           _pol_open_loop, _pol_full_throttle, _run,
-                           _ppo_modules)
+from tests.helpers import (CTX, T1, SAME_CODE, _ROOT, PPO_ROOT, _clock,
+                           _pol_idle, _pol_deliberate, _pol_open_loop,
+                           _pol_full_throttle, _run, _ppo_modules)
 
 
 class _DrainProbe(PlantFermentationEnv):

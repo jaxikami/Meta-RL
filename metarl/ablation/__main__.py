@@ -2,7 +2,7 @@
 
 Trains and tests variants of ``meta`` with one or more parts switched off.
 Each variant is an ``ArmSpec`` that differs from ``ARMS["meta"]`` in one
-switch per part (``ablation_configs.py``), and it is trained and tested by the
+switch per part (``configs.py``), and it is trained and tested by the
 same code as the main study.
 
 Parts, and what goes with each when it is removed:
@@ -48,11 +48,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.training import config as cfg
-from metarl.ablation_configs import (ALL_CONFIGS, COMPONENTS, LOO_CONFIGS,
+from metarl.ablation.configs import (ALL_CONFIGS, COMPONENTS, LOO_CONFIGS,
                                      REFERENCE, factorial_configs)
-from metarl.ablation_run import (_read_json, _record_path, _run_tag,
+from metarl.ablation.run import (_read_json, _record_path, _run_tag,
                                  _seed_log_dir, run_config)
-from metarl.ablation_summary import summarize
+from metarl.ablation.summary import summarize
 
 # ─── Study Defaults ───────────────────────────────────────────────────────────
 DEFAULT_TAG = "ablation"

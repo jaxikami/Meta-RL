@@ -41,11 +41,11 @@ from metarl.env.config import N_REACTORS
 from metarl.training.arms import (ARM_ORDER, ARMS, _build_agent,
                                   _load_preferring_best, arm_paths)
 from metarl.training import config as cfg
-from metarl.training.evaluate import _share_shield
-from metarl.training.scenarios import eval_scenarios, eval_task_pools
-from metarl.training.plots import (ARM_COLORS, PLOT_GRID, PLOT_INK, PLOT_INK2,
-                                   PLOT_NEUTRAL, PLOT_SURFACE, _pyplot,
-                                   _savefig, scenario_label)
+from metarl.evaluation.evaluate import _share_shield
+from metarl.evaluation.scenarios import (eval_scenarios, eval_task_pools,
+                                         scenario_label)
+from metarl.plot_style import (ARM_COLORS, PLOT_GRID, PLOT_INK, PLOT_INK2,
+                               PLOT_NEUTRAL, PLOT_SURFACE, _pyplot, _savefig)
 from metarl.training.rollouts import (_advance, _episode_metrics,
                                       _start_episode, mean_z)
 from metarl.training.tasks import (as_fault_schedule, make_arm_env,

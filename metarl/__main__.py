@@ -1,8 +1,8 @@
-"""``python -m metarl <mode>``: see ``metarl.training.cli``."""
+"""``python -m metarl <mode>``: see ``metarl.cli``."""
 
 import sys
 
-from metarl.training.cli import main
+from metarl.cli import main
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))

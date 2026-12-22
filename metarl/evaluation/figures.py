@@ -1,22 +1,17 @@
-"""Figures: meta vs saferl by evaluation tier, and training curves."""
-
-# ─── Standard Library ─────────────────────────────────────────────────────────
-import json
-import os
+"""The evaluation's figures: meta against saferl, per tier and scenario."""
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
+from metarl.evaluation.scenarios import scenario_label
+from metarl.plot_style import (ARM_COLORS, PLOT_GRID, PLOT_INK, PLOT_INK2,
+                               PLOT_NEUTRAL, PLOT_SURFACE, _ink_on, _pyplot,
+                               _savefig, _style_ax)
 from metarl.training import config as cfg
-from metarl.training import fault_config as fault_cfg
-from metarl.training.arms import ARMS, ARM_ORDER
+from metarl.training.arms import ARM_ORDER
 from metarl.training.metrics import _paired_delta
 
-ARM_COLORS = {"saferl": "#1baf7a", "meta": "#2a78d6"}
-PLOT_INK, PLOT_INK2, PLOT_GRID = "#0b0b0b", "#52514e", "#d8d7d2"
-PLOT_SURFACE = "#fcfcfb"
-PLOT_NEUTRAL = "#b4b3ad"
 CONSTRAINT_COLORS = {
     "overflow": "#2a78d6",
     "underflow": "#eb6834",
@@ -29,61 +24,6 @@ CONSTRAINT_COLORS = {
     "heat_load": "#0f8b8d",
 }
 BURDEN_MIX_MIN_LABEL_PCT = 6.0
-
-
-def _pyplot(what=""):
-    """matplotlib.pyplot on the Agg backend, or None if unavailable."""
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        return plt
-    except Exception as exc:                             # pragma: no cover
-        print(f"[plot] {what + ' ' if what else ''}skipped: {exc}")
-        return None
-
-
-def _savefig(fig, stem):
-    """Write ``fig`` to PLOT_DIR/<stem>.png and close it."""
-    import matplotlib.pyplot as plt
-    os.makedirs(cfg.PLOT_DIR, exist_ok=True)
-    fig.savefig(os.path.join(cfg.PLOT_DIR, f"{stem}.png"), dpi=150)
-    plt.close(fig)
-
-
-def scenario_label(name):
-    """A scenario's tick label."""
-    return name.replace("disturb_", "D ").replace("_", " ")
-
-
-def _style_ax(ax):
-    """Shared axis styling."""
-    ax.set_facecolor(PLOT_SURFACE)
-    ax.grid(axis="y", alpha=0.5, color=PLOT_GRID, lw=0.8)
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_color(PLOT_GRID)
-    ax.tick_params(colors=PLOT_INK2, labelsize=9)
-
-
-def _ink_on(fill):
-    """Ink or white, whichever reads on a bar of colour ``fill``."""
-    from matplotlib.colors import to_rgb
-    r, g, b = to_rgb(fill)
-    return "#ffffff" if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.45 else PLOT_INK
-
-
-def scenario_probe(name):
-    """The DISTURB_PROBES key traced on scenario ``name``, or None.
-
-    A kind's stepped scenario is traced: "<label>_extreme" in ``evaluate``
-    (a step at EVAL_ONSET), "<label>_step" in the ablation's grid.
-    """
-    label, _, pattern = name.rpartition("_")
-    return (label if pattern in ("step", "extreme") and label in fault_cfg.DISTURB_PROBES
-            else None)
 
 
 def _tier_title(tiers, t):
@@ -114,7 +54,7 @@ def _pooled(results, names, key, arm):
 def _plot_tiers(results, tiers):
     """compare_tiers.png: meta's pooled gap on saferl in each tier.
 
-    One panel per quantity: net production (``eval_stats._tier_summary``'s
+    One panel per quantity: net production (``stats._tier_summary``'s
     ``score_gain``), violation burden (``burden_reduction``, with each arm's
     mean B per scenario, since a large cut of a small burden is little) and
     the flow-change penalty (actuator wear, pooled here from ``results``).
@@ -201,7 +141,7 @@ def _plot_tier_burden_pie(results, tiers):
     A pie per (arm, tier): rows are the arms, columns the tiers. A slice is a
     constraint's share of the arm's burden summed over the tier's scenarios
     (each scenario's mean per episode, the pooling
-    ``eval_stats._tier_summary`` uses). Shares are within one pie; its title
+    ``stats._tier_summary`` uses). Shares are within one pie; its title
     gives the tier's mean burden per scenario and the largest constraint.
     """
     import matplotlib.pyplot as plt
@@ -383,63 +323,3 @@ def plot_eval(results, tiers):
         _plot_tier_burden_pie(results, tiers)
     _plot_adapt(results, tiers or {})
     print(f"wrote figures to {cfg.PLOT_DIR}/")
-
-
-TRAIN_CURVE_SMOOTH_ITERS = 50
-
-
-def _moving_average(y, window):
-    """Centered moving average that shrinks at the edges and skips NaNs."""
-    y = np.asarray(y, dtype=float)
-    # np.convolve(mode="same") returns max(len(y), window) samples, so a log
-    # shorter than the window (an early-stopped run) must clamp it.
-    window = min(int(window), y.size)
-    if window <= 1 or y.size == 0:
-        return y
-    ok = np.isfinite(y)
-    k = np.ones(window)
-    num = np.convolve(np.where(ok, y, 0.0), k, mode="same")
-    den = np.convolve(ok.astype(float), k, mode="same")
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(den > 0, num / den, np.nan)
-
-
-def plot_training_curves():
-    """Plot each trained arm's training reward and violations."""
-    plt = _pyplot("training curves")
-    if plt is None:
-        return
-    logs = {}
-    for arm in ARM_ORDER:
-        path = os.path.join(cfg.LOG_DIR, f"{ARMS[arm].label.lower()}_log.json")
-        if os.path.exists(path):
-            with open(path) as f:
-                logs[arm] = json.load(f)
-    if not logs:
-        return
-    fig, (ax_r, ax_v) = plt.subplots(1, 2, figsize=(17, 6))
-    fig.patch.set_facecolor(PLOT_SURFACE)
-    w = TRAIN_CURVE_SMOOTH_ITERS
-    for arm, lg in logs.items():
-        col = ARM_COLORS[arm]
-        ax_r.plot(lg["iter"], _moving_average(lg["avg_reward"], w), color=col,
-                  lw=1.8, label=arm)
-        ax_v.plot(lg["iter"], _moving_average(lg["avg_violations"], w),
-                  color=col, lw=1.8, label=arm)
-    ax_v.set_yscale("symlog", linthresh=1.0)
-    ax_v.set_ylim(bottom=0)
-    for ax, title, ylab in ((ax_r, "REWARD (higher is better)", "episode reward"),
-                            (ax_v, "VIOLATIONS (lower is better)",
-                             "violation events per episode (symlog)")):
-        _style_ax(ax)
-        ax.grid(alpha=0.5, color=PLOT_GRID, lw=0.8)
-        ax.set_title(title, fontsize=11, color=PLOT_INK, fontweight="bold", pad=10)
-        ax.set_ylabel(ylab, fontsize=9.5, color=PLOT_INK2)
-        ax.set_xlabel("training iteration", fontsize=9.5, color=PLOT_INK2)
-        ax.legend(frameon=False, fontsize=9, labelcolor=PLOT_INK2)
-    fig.suptitle(f"Training curves -- reward and violations per arm "
-                 f"({w}-iteration centered moving average)",
-                 fontweight="bold", fontsize=12.5, color=PLOT_INK)
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
-    _savefig(fig, "training_curves")
-    print(f"wrote {os.path.join(cfg.PLOT_DIR, 'training_curves.png')}")

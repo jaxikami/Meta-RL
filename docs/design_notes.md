@@ -167,11 +167,11 @@ test runs both plants side by side and compares every number.
 
 ## Networks
 
-**`history_hidden = 256`** (`NET` in `metarl/agent/common.py`) is the Fermentation-PPO policy's size, so the
-two projects compare methods rather than network sizes. A test with 64 to 384
+**`history_hidden = 256`** (`NET` in `metarl/agent/common.py`) is the size in
+Fermentation-PPO, so the two projects compare methods rather than networks. A test with 64 to 384
 units predicted the lot quality and the heat load equally well.
 
-**`encoder_hidden = 128`** (`NET`)**.** Kept small so `saferl` and `meta` stay within
+**`encoder_hidden = 128`** (`NET`) is kept small so `saferl` and `meta` stay within
 2 % of each other in size.
 
 ## The five-reactor plant

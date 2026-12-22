@@ -65,8 +65,16 @@ minute; it ends with `ALL SMOKE CHECKS PASSED`):
 python tests/smoke_test.py
 ```
 
-Then the whole study: train `saferl`, train `meta`, compare them. This takes
-hours on a GPU, so long runs normally go to a [cluster](cluster/README.md).
+To see every step of the study once, run a tiny version. It takes a few
+minutes and its agents have learned nothing yet:
+
+```powershell
+$env:PLANT_META_ITERS=2; $env:PLANT_EVAL_EPISODES=2; $env:PLANT_RUN_TAG="trial"; python -m metarl all
+```
+
+The real study trains `saferl`, then `meta`, and compares them. This takes
+hours on a GPU, so it normally runs on a [cluster](cluster/README.md). Open a
+new terminal first, so that the settings above are gone:
 
 ```powershell
 python -m metarl all

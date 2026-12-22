@@ -29,7 +29,6 @@ class ActingMixin:
         self._ph = self._actor_r.initial_state(1, ROLLOUT_DEVICE)
         self._bh = (self._base_r.initial_state(1, ROLLOUT_DEVICE)
                     if self.adapt_gate else None)
-        self._z_steps = 0
         self._explore_seq = None
         self._explore_t = 0
         self._reset_shield()
@@ -77,7 +76,7 @@ class ActingMixin:
         """Snapshot the online posterior, so a rollout can be branched."""
         return {
             "z_mu": self.z_mu.clone(), "z_sigma_sq": self.z_sigma_sq.clone(),
-            "z": self.z.clone(), "steps": self._z_steps, "h": self._h.clone(),
+            "z": self.z.clone(), "h": self._h.clone(),
             "ph": self._ph.clone(),
             "bh": None if self._bh is None else self._bh.clone(),
             "explore_seq": (None if self._explore_seq is None
@@ -91,7 +90,6 @@ class ActingMixin:
         self.z_mu = state["z_mu"].clone()
         self.z_sigma_sq = state["z_sigma_sq"].clone()
         self.z = state["z"].clone()
-        self._z_steps = state["steps"]
         self._h = state["h"].clone()
         self._ph = state["ph"].clone()
         self._bh = None if state["bh"] is None else state["bh"].clone()
@@ -133,9 +131,7 @@ class ActingMixin:
             self._h = self._encoder_r.step(trans_t, self._h)
             mu, sigma_sq = self._encoder_r.posterior(self._h)
         self.z_mu, self.z_sigma_sq = mu.squeeze(0), sigma_sq.squeeze(0)
-        self._z_steps += 1
-        if not (self.z_mode == "hold" and self._z_steps > self.z_hold_after):
-            self._resample_z()
+        self._resample_z()
 
     # ---------------------------------------------------------- safety mask
 

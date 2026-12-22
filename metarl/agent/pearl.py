@@ -9,8 +9,8 @@ encoder), ``use_safeguard`` toggles the structural stage mask, and ``apn`` /
 
 Kept from the lean agent, unchanged in behaviour:
 
-  * posterior-collapse countermeasures: an auxiliary loss on z (``aux_mode``,
-    regressed mostly from the posterior mean), FiLM conditioning of every
+  * posterior-collapse countermeasures: an auxiliary loss on z (the
+    task descriptor, regressed mostly from the posterior mean), FiLM conditioning of every
     hidden layer, critics that also read the true task descriptor and the
     plant's privileged state (asymmetric actor-critic), ``MU_CLAMP``;
   * a GRU posterior over the whole episode (``RecurrentContextEncoder``),
@@ -70,7 +70,7 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
     auxiliary head; the network architecture is otherwise identical.
 
     Attributes:
-        z_mode: One of 'sample', 'mean', 'hold', 'zero', 'fixed'.
+        z_mode: One of 'sample', 'mean', 'zero', 'fixed'.
         kl_lambda: Weight on the KL information bottleneck.
     """
 
@@ -78,10 +78,8 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                  gamma=0.99, tau=5e-3, lr=5e-4, kl_lambda=0.1, encoder_lr=None,
                  reward_scale=1.0, normalize_rewards=True,
                  use_context=True, use_safeguard=True,
-                 target_entropy=None,
                  reward_window=1e5, alpha_min=None,
-                 target_entropy_per_dim=None,
-                 use_film=True, aux_mode="reward", aux_weight=1.0,
+                 use_film=True, aux_weight=1.0,
                  aux_sample_frac=1.0,
                  apn=None, apn_penalty_weight=0.01, apn_hard_project=True,
                  apn_safety_grad_weight=1.0, apn_adaptation=True,
@@ -126,7 +124,7 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         losses only (VariBAD-style).
         """
         self._check_args(explore_noise_beta, adapt_gate, use_context,
-                         critic_privileged_dim, aux_state_targets, aux_mode,
+                         critic_privileged_dim, aux_state_targets,
                          aux_sample_frac, encoder_update_every)
         self.explore_noise_beta = float(explore_noise_beta)
         self._explore_seq = None
@@ -171,12 +169,10 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         self._init_shield(apn, apn_penalty_weight, apn_safety_grad_weight,
                           apn_hard_project, apn_adaptation, pomdp=pomdp)
         self.use_film = use_film
-        self.aux_mode = aux_mode if use_context else "none"
         self.aux_weight = float(aux_weight)
         self.aux_sample_frac = float(aux_sample_frac)
 
         self.z_mode = "sample"
-        self.z_hold_after = 10
         self._z_fixed = None
         self.device = device
 
@@ -249,22 +245,19 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
                                   init_bias=gate_init_bias).to(device)
             self.gate_opt = torch.optim.Adam(self.gate.parameters(), lr=lr)
 
-        self.aux = None
-        if self.aux_mode == "reward":
-            self.aux = AuxHead(self._z_dim, 1, obs_dim, action_dim,
-                               hidden=head_hidden, mode="reward").to(device)
-        elif self.aux_mode == "task":
-            self.aux = AuxHead(self._z_dim, TASK_CONTEXT_DIM
-                               + len(self.aux_state_targets),
-                               hidden=head_hidden, mode="task").to(device)
-        # Per-entry weights of the "task" regression (None: all 1); see
+        # Regresses the true task descriptor and ``aux_state_targets`` from z.
+        self.aux = (AuxHead(self._z_dim, TASK_CONTEXT_DIM
+                            + len(self.aux_state_targets),
+                            hidden=head_hidden).to(device)
+                    if use_context else None)
+        # Per-entry weights of that regression (None: all 1); see
         # ``set_aux_target_weight``.
         self.aux_target_weights = None
 
         # Fault-kind classifier on z: logits over "no fault" and every kind.
         self.fault_cls_weight = float(fault_cls_weight) if use_context else 0.0
         self.fault_head = (AuxHead(self._z_dim, N_DISTURBANCE_KINDS + 1,
-                                   hidden=head_hidden, mode="task").to(device)
+                                   hidden=head_hidden).to(device)
                            if self.fault_cls_weight > 0.0 else None)
         self.critic_detach_z = bool(critic_detach_z)
 
@@ -293,13 +286,7 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
         self.obs_norm_frozen = False
 
         # ── Entropy tuning ───────────────────────────────────────────────────
-        self.target_entropy = (target_entropy if target_entropy is not None
-                               else -float(action_dim))
-        if target_entropy_per_dim is not None:
-            self._entropy_per_dim = float(target_entropy_per_dim)
-            self.target_entropy = self._entropy_per_dim * float(action_dim)
-        else:
-            self._entropy_per_dim = self.target_entropy / float(action_dim)
+        self._entropy_per_dim = -1.0
         self.log_alpha = torch.zeros(1, requires_grad=True, device=device)
         self.alpha_opt = torch.optim.Adam([self.log_alpha], lr=lr)
         self.alpha_min = alpha_min
@@ -335,7 +322,7 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
 
     @staticmethod
     def _check_args(explore_noise_beta, adapt_gate, use_context,
-                    critic_privileged_dim, aux_state_targets, aux_mode,
+                    critic_privileged_dim, aux_state_targets,
                     aux_sample_frac, encoder_update_every):
         """Raise ValueError on an inconsistent constructor argument."""
         if float(explore_noise_beta) < 0.0:
@@ -348,9 +335,8 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
             raise ValueError(f"critic_privileged_dim must be >= 0, got "
                              f"{critic_privileged_dim}")
         if aux_state_targets:
-            if aux_mode != "task" or not use_context:
-                raise ValueError("aux_state_targets needs a context agent "
-                                 "with aux_mode='task'")
+            if not use_context:
+                raise ValueError("aux_state_targets needs a context agent")
             if not int(critic_privileged_dim):
                 raise ValueError("aux_state_targets reads the stored "
                                  "privileged state: set critic_privileged_dim")
@@ -414,17 +400,17 @@ class PEARLAgent(ActingMixin, ShieldMixin, LearningMixin, CheckpointMixin):
             self._share_check = False
 
     def set_aux_target_weight(self, index, weight):
-        """Weight one entry of the "task" aux regression (the rest stay 1).
+        """Weight one entry of the aux regression (the rest stay 1).
 
         Args:
             index: Entry of the aux target (descriptor, then state targets).
             weight: Its weight in the mean squared error.
 
         Raises:
-            ValueError: Without a "task" aux head, or for an index past it.
+            ValueError: Without an aux head, or for an index past it.
         """
-        if self.aux is None or self.aux_mode != "task":
-            raise ValueError("aux target weights need aux_mode='task'")
+        if self.aux is None:
+            raise ValueError("aux target weights need a context agent")
         width = self.aux.net[-1].out_features
         if not 0 <= int(index) < width:
             raise ValueError(f"aux target index {index} outside 0..{width - 1}")

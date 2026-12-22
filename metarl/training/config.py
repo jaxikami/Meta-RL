@@ -18,7 +18,6 @@ from metarl.env.disturbances import (  # noqa: F401
     EVAL_DISTURBANCES, EVAL_SPIKE_H, EVAL_GRADUAL_H, EVAL_RECURRENT_WINDOWS,
     FAULT_PATTERNS)
 
-MODE = "all"
 SEED = int(os.environ.get("PLANT_SEED", 0))
 
 # ─── Task pool and collection ─────────────────────────────────────────────────
@@ -128,10 +127,9 @@ APN_REFINE_EPISODES = 10
 APN_ADAPTATION = True
 
 # ─── Agent: posterior-collapse countermeasures (the lean study's) ────────────
-# AUX_MODE = "task" regresses the TRUE task descriptor from z: privileged,
+# The aux head regresses the TRUE task descriptor from z: privileged,
 # simulation-only information; results under it must be reported as such.
 USE_FILM = True
-AUX_MODE = "task"
 AUX_WEIGHT = 15.0 if POMDP_MODE else 10.0
 AUX_SAMPLE_FRAC = 0.1
 # Privileged-state channels the aux head also regresses from z: each

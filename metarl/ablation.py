@@ -217,7 +217,6 @@ class AblationConfig:
             lagrangian=meta.lagrangian and self.lagrangian,
             action_mask=meta.action_mask and self.mask,
             apn=meta.apn and self.apn,
-            apn_soft=meta.apn_soft and self.apn,
             warm_start=meta.warm_start if self.warmstart else None,
             blurb=f"ablation of meta: {self.label}")
 

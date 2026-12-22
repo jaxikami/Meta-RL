@@ -29,14 +29,13 @@ from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     WARMUP_EPISODES_PER_TASK,
                                     HELDOUT_EVAL_EVERY, HELDOUT_EVAL_TASKS,
                                     HELDOUT_TASK_SEED, HELDOUT_WORKERS,
-                                    HELDOUT_Z_MODE, USE_FILM, AUX_MODE,
-                                    NET_ACTOR_HIDDEN, NET_CRITIC_HIDDEN,
-                                    NET_CRITIC_TOKEN_HIDDEN, NET_MIXER_LAYERS,
-                                    NET_MIXER_HEADS, NET_DEPTH,
-                                    NET_ENCODER_HIDDEN, META_FAULT_PATTERNS,
-                                    Z_INFORM_MIN_SNR, POLICY_DIR,
-                                    EARLY_STOP_ENABLED, EARLY_STOP_MIN_ITERS,
-                                    EARLY_STOP_PATIENCE,
+                                    HELDOUT_Z_MODE, USE_FILM, NET_ACTOR_HIDDEN,
+                                    NET_CRITIC_HIDDEN, NET_CRITIC_TOKEN_HIDDEN,
+                                    NET_MIXER_LAYERS, NET_MIXER_HEADS,
+                                    NET_DEPTH, NET_ENCODER_HIDDEN,
+                                    META_FAULT_PATTERNS, Z_INFORM_MIN_SNR,
+                                    POLICY_DIR, EARLY_STOP_ENABLED,
+                                    EARLY_STOP_MIN_ITERS, EARLY_STOP_PATIENCE,
                                     EARLY_STOP_MIN_REL_DELTA,
                                     EARLY_STOP_REL_FLOOR, SELECT_MAX_VIOL,
                                     SELECT_MAX_TAIL_VIOL, SELECT_TAIL_FRAC,
@@ -247,7 +246,7 @@ def _print_header(spec, env, agent, n_tasks, n_collect):
     print(f"\n{'=' * 78}\nTRAIN {spec.label}  ({spec.blurb})\n"
           f"  {spec.summary()}  "
           f"tasks={'fresh per episode' if spec.multitask else n_tasks}"
-          f"  film={USE_FILM}  aux={AUX_MODE if use_context else 'n/a'}  "
+          f"  film={USE_FILM}  aux={'task' if use_context else 'n/a'}  "
           f"device={dev_name}\n"
           f"  net: {N_REACTORS} reactor tokens, {NET_MIXER_LAYERS} attention "
           f"blocks x {NET_MIXER_HEADS} heads; actor token/trunk "

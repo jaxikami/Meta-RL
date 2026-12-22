@@ -28,7 +28,7 @@ def check_agent_shapes_and_modes():
     assert a.shape == (ACTION_DIM,) and raw.shape == (ACTION_DIM,)
     m = stage_mask_np(obs)
     assert np.allclose(a[m == 0], DEFAULT_MASKED_ACTION[m == 0], atol=1e-6)
-    for mode in ("zero", "mean", "sample", "fixed", "hold"):
+    for mode in ("zero", "mean", "sample", "fixed"):
         agent.z_mode = mode
         agent.clear_z()
         agent.update_context(obs, a, 0.1, obs)
@@ -55,7 +55,7 @@ def check_agent_shapes_and_modes():
         f_a, _ = agent.actor.history_step(x, agent.actor.history_step(y, h)[1])
         f_b, _ = agent.actor.history_step(x, agent.actor.history_step(x, h)[1])
         assert (agent.actor(f_a, zz)[0] - agent.actor(f_b, zz)[0]).abs().max() > 1e-6
-    print("  agent shapes OK (12 actions, mask applied, five z modes; "
+    print("  agent shapes OK (12 actions, mask applied, four z modes; "
           "reactors couple through attention over their histories; the "
           "policy reads its history)")
 

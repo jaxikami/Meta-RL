@@ -10,12 +10,12 @@ from metarl.agent.pearl import PEARLAgent
 from metarl.training.config import (APN_DATA_WORKERS, APN_PENALTY_WEIGHT,
                                     APN_SAFETY_GRAD_WEIGHT, APN_ADAPTATION,
                                     SEED, NORMALIZE_REWARDS, REWARD_SCALE,
-                                    USE_FILM, AUX_MODE, AUX_WEIGHT,
-                                    AUX_SAMPLE_FRAC, META_AUX_STATE_TARGETS,
-                                    NET_ACTOR_HIDDEN, NET_CRITIC_HIDDEN,
-                                    NET_CRITIC_TOKEN_HIDDEN, NET_MIXER_LAYERS,
-                                    NET_MIXER_HEADS, NET_HISTORY_HIDDEN,
-                                    NET_HISTORY_LAYERS, NET_HISTORY_ATTN_DIM,
+                                    USE_FILM, AUX_WEIGHT, AUX_SAMPLE_FRAC,
+                                    META_AUX_STATE_TARGETS, NET_ACTOR_HIDDEN,
+                                    NET_CRITIC_HIDDEN, NET_CRITIC_TOKEN_HIDDEN,
+                                    NET_MIXER_LAYERS, NET_MIXER_HEADS,
+                                    NET_HISTORY_HIDDEN, NET_HISTORY_LAYERS,
+                                    NET_HISTORY_ATTN_DIM,
                                     NET_HISTORY_ATTN_HEADS, NET_HISTORY_SKIP,
                                     NET_DEPTH, NET_LAYER_NORM, NET_RESIDUAL,
                                     NET_OBS_NORM, NET_ENCODER_LAYER_NORM,
@@ -35,7 +35,7 @@ class ArmSpec:
     """Static configuration for one trained arm (see the lean study's)."""
 
     def __init__(self, name, label, multitask, use_context, lagrangian,
-                 action_mask, apn, blurb, apn_soft=False, warm_start=None):
+                 action_mask, apn, blurb, warm_start=None):
         """Record one arm's configuration.
 
         Args:
@@ -50,8 +50,6 @@ class ArmSpec:
             action_mask: Enable the structural stage mask.
             apn: Hard shield: executed actions are projected by the APN.
             blurb: One-line description.
-            apn_soft: Soft shield: the APN's safety gradient and mapping
-                penalty only, never projected.
             warm_start: Key of an arm whose trained checkpoint this arm starts
                 from. Its smoothed held-out score must beat the source's,
                 whose own weights are the fallback (a crash guard), and with
@@ -64,7 +62,6 @@ class ArmSpec:
         self.lagrangian = bool(lagrangian)
         self.action_mask = bool(action_mask)
         self.apn = bool(apn)
-        self.apn_soft = bool(apn_soft)
         self.warm_start = warm_start
         self.blurb = blurb
 
@@ -74,8 +71,6 @@ class ArmSpec:
         s = (f"multitask={on(self.multitask)} z={on(self.use_context)} "
              f"lagrangian={on(self.lagrangian)} mask={on(self.action_mask)} "
              f"apn={on(self.apn)}")
-        if self.apn_soft and not self.apn:
-            s += " apn_soft=on"
         if self.warm_start:
             s += f" warm={self.warm_start}"
         return s
@@ -105,19 +100,18 @@ ARMS = {
     "saferl_scratch": ArmSpec(
         "saferl_scratch", "SAFERL_SCRATCH", multitask=False,
         use_context=False, lagrangian=True, action_mask=True, apn=True,
-        apn_soft=False,
         blurb="CERL, stage 1: from a random initialization on the nominal "
               "regime"),
     "saferl": ArmSpec(
         "saferl", "SAFERL", multitask=False, use_context=False,
-        lagrangian=True, action_mask=True, apn=True, apn_soft=False,
+        lagrangian=True, action_mask=True, apn=True,
         warm_start="saferl_scratch",
         blurb="constrained RL on the nominal regime: duals + stage mask + "
               "action projection (stage 2: trained on freely from stage "
               "1's best)"),
     "meta": ArmSpec(
         "meta", "META", multitask=True, use_context=True,
-        lagrangian=True, action_mask=True, apn=True, apn_soft=False,
+        lagrangian=True, action_mask=True, apn=True,
         warm_start="saferl",
         blurb="meta-RL across fresh disturbed regimes: duals + stage mask + "
               "action projection + latent task inference, from saferl's "
@@ -195,7 +189,7 @@ def _load_apn_for(spec, train_if_missing=False, quiet=False):
     ``train_if_missing``; otherwise the APN runs its exact heads only, as
     Safe PPO does.
     """
-    if not (spec.apn or spec.apn_soft):
+    if not spec.apn:
         return None
     from metarl.apn.apn import KINETIC_PATH, MultiHeadAPN
     apn = MultiHeadAPN().to(device)
@@ -246,15 +240,14 @@ def _build_agent(env, arm, train_apn_if_missing=False, quiet=False):
                   pomdp=getattr(env, "pomdp", False))
     if spec.use_context:
         kwargs.update(kl_lambda=META_KL_LAMBDA, encoder_lr=META_ENCODER_LR,
-                      aux_mode=AUX_MODE, aux_weight=AUX_WEIGHT,
+                      aux_weight=AUX_WEIGHT,
                       aux_sample_frac=AUX_SAMPLE_FRAC,
                       adapt_gate=arm_gated(spec),
                       gate_weight=GATE_LOSS_WEIGHT,
                       gate_sharpness=GATE_SHARPNESS,
                       gate_init_bias=GATE_INIT_BIAS,
                       explore_noise_beta=META_EXPLORE_NOISE_BETA,
-                      aux_state_targets=(META_AUX_STATE_TARGETS
-                                         if AUX_MODE == "task" else None),
+                      aux_state_targets=META_AUX_STATE_TARGETS,
                       fault_cls_weight=(META_FAULT_CLS_WEIGHT if spec.multitask
                                         else 0.0),
                       train_gate_open=META_TRAIN_GATE_OPEN,

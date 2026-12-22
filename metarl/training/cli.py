@@ -25,7 +25,7 @@ Every table reports violations AND on-spec ethanol, and verdicts require both
 axes.
 
 Run ``python -m metarl <mode>`` from the repository root. Modes (default
-``MODE``):
+``all``):
 
     train_saferl       train the safe-RL arm on the nominal task, in two
                        stages: saferl_scratch (skipped when trained), then
@@ -59,8 +59,7 @@ from metarl.env.config import (MIN_HARVEST_TITER, MIN_PRODUCT_TITER,
 from metarl.env.pomdp import POMDP_MODE
 from metarl.apn.constants import KINETIC_PATH
 from metarl.agent.common import LATENT_DIM
-from metarl.training.config import (MODE, SEED, USE_FILM, AUX_MODE, POLICY_DIR,
-                                    LOG_DIR)
+from metarl.training.config import SEED, USE_FILM, POLICY_DIR, LOG_DIR
 from metarl.training.arms import ARMS, ARM_ORDER
 from metarl.training.train import train_with_sources
 from metarl.training.evaluate import evaluate
@@ -70,11 +69,11 @@ from metarl.training.z_informativeness import z_informativeness
 
 def main(argv):
     """Dispatch to the requested mode; returns the process exit code."""
-    mode = argv[1] if len(argv) > 1 else MODE
+    mode = argv[1] if len(argv) > 1 else "all"
     print(f"plant saferl-vs-meta study ({N_REACTORS} reactors + central storage)   "
           f"mode={mode}   seed={SEED}   policy_dir={POLICY_DIR}   "
           f"log_dir={LOG_DIR}")
-    print(f"latent_dim={LATENT_DIM}  film={USE_FILM}  aux={AUX_MODE}  "
+    print(f"latent_dim={LATENT_DIM}  film={USE_FILM}  aux=task  "
           f"pomdp={'on' if POMDP_MODE else 'off'}  "
           f"specs: harvest {MIN_HARVEST_TITER:.0f} / purity "
           f"{MIN_PRODUCT_TITER:.0f} g/L; storage {S_MIN:.0f}..{S_MAX:.0f} kg; "

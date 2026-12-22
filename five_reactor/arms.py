@@ -19,7 +19,7 @@ def _spec(name, blurb):
     # L2-SP decay, adaptation gate or fallback to a source either.
     # The two arms differ only in their training episodes (KNOWS_CHANGE).
     return ArmSpec(name, name.upper(), multitask=True, use_context=True,
-                   lagrangian=True, action_mask=True, apn=True, apn_soft=False,
+                   lagrangian=True, action_mask=True, apn=True,
                    warm_start=None, blurb=blurb)
 
 

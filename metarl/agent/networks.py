@@ -544,27 +544,21 @@ class Critic(nn.Module):
 
 
 class AuxHead(nn.Module):
-    """Auxiliary prediction head giving the encoder an independent gradient.
+    """A prediction from z alone, giving the encoder an independent gradient.
 
-    ``"reward"`` predicts the step reward from (obs, action, z); ``"task"``
-    regresses the standardized task descriptor (and any privileged state
-    targets) from z alone.
+    Regresses the standardized task descriptor (and any privileged state
+    targets), or classifies the acting fault kind.
     """
 
-    def __init__(self, latent_dim, out_dim, obs_dim=0, action_dim=0,
-                 hidden=256, mode="reward"):
+    def __init__(self, latent_dim, out_dim, hidden=256):
         super().__init__()
-        self.mode = mode
-        in_dim = latent_dim + (obs_dim + action_dim if mode == "reward" else 0)
         self.net = nn.Sequential(
-            nn.Linear(in_dim, hidden), nn.ReLU(),
+            nn.Linear(latent_dim, hidden), nn.ReLU(),
             nn.Linear(hidden, hidden), nn.ReLU(),
             nn.Linear(hidden, out_dim),
         )
 
-    def forward(self, z, obs=None, action=None):
-        if self.mode == "reward":
-            return self.net(torch.cat([z, obs, action], dim=-1))
+    def forward(self, z):
         return self.net(z)
 
 

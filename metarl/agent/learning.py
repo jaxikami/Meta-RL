@@ -262,26 +262,19 @@ class LearningMixin:
 
     def _aux_loss(self, b):
         """The auxiliary head's regression from z (and partly from mu)."""
-        if self.aux_mode == "reward":
-            aux_target = b.r.detach()
+        aux_target = b.ctx
+        if self.aux_state_targets:
+            aux_target = torch.cat(
+                [b.ctx] + [((b.priv[:, c] - m) / s).unsqueeze(-1)
+                           for c, m, s in self.aux_state_targets],
+                dim=-1)
+        w = self.aux_target_weights
 
-            def aux_err(latent):
-                pred = self.aux(latent, b.o, b.a).squeeze(-1)
-                return F.mse_loss(pred, aux_target)
-        else:
-            aux_target = b.ctx
-            if self.aux_state_targets:
-                aux_target = torch.cat(
-                    [b.ctx] + [((b.priv[:, c] - m) / s).unsqueeze(-1)
-                               for c, m, s in self.aux_state_targets],
-                    dim=-1)
+        def aux_err(latent):
+            if w is None:
+                return F.mse_loss(self.aux(latent), aux_target)
+            return ((self.aux(latent) - aux_target) ** 2 * w).mean()
 
-            w = self.aux_target_weights
-
-            def aux_err(latent):
-                if w is None:
-                    return F.mse_loss(self.aux(latent), aux_target)
-                return ((self.aux(latent) - aux_target) ** 2 * w).mean()
         aux_loss = torch.zeros((), device=device)
         f = self.aux_sample_frac
         if f < 1.0:

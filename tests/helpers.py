@@ -136,7 +136,7 @@ def _ppo_modules():
 
 def _ctx_agent(**kw):
     """A context agent configured as the meta arm (gate optional)."""
-    return PEARLAgent(STATE_DIM, ACTION_DIM, aux_mode="task",
+    return PEARLAgent(STATE_DIM, ACTION_DIM,
                       critic_task_context=True,
                       critic_privileged_dim=PRIVILEGED_STATE_DIM,
                       aux_state_targets=META_AUX_STATE_TARGETS, **kw)

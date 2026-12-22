@@ -9,9 +9,6 @@ import torch
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.agent.common import device
 
-# net_config entries added after checkpoints already existed, at the value
-# those checkpoints were trained with (none yet for the plant).
-LEGACY_NET_DEFAULTS = {}
 # net_config entries since removed, at the value that makes a checkpoint
 # carrying them equivalent to one without (the oracle-task headroom test's
 # flag, Dec 2026: every checkpoint saved from then to its removal has it).
@@ -38,11 +35,10 @@ def _net_mismatch(stored, mine, compare_encoder):
     """
     stored = {k: v for k, v in stored.items()
               if not (k in RETIRED_NET_KEYS and v == RETIRED_NET_KEYS[k])}
-    have = {**LEGACY_NET_DEFAULTS, **stored}
-    keys = set(have) | set(mine)
+    keys = set(stored) | set(mine)
     if not compare_encoder:
         keys -= set(ENCODER_NET_KEYS)
-    return sorted(k for k in keys if have.get(k) != mine.get(k))
+    return sorted(k for k in keys if stored.get(k) != mine.get(k))
 
 
 def _film_padded(src, dst, where, z_dim, appended=0):
@@ -97,7 +93,7 @@ class CheckpointMixin:
             "use_context": self.use_context,
             "use_film": self.use_film,
             "net": dict(self.net_config),
-            "aux_mode": self.aux_mode,
+            "aux_mode": "none" if self.aux is None else "task",
             "aux_sample_frac": self.aux_sample_frac,
             "use_safeguard": self.use_safeguard,
             "uses_apn": self.apn is not None,
@@ -167,7 +163,7 @@ class CheckpointMixin:
         diff = (sorted(self.net_config) if stored is None
                 else _net_mismatch(stored, self.net_config, both_context))
         if diff:
-            have = {**LEGACY_NET_DEFAULTS, **(stored or {})}
+            have = stored or {}
             layout = {"obs_layout", "obs_dim", "arch", "n_reactors"} & set(diff)
             raise ValueError(
                 f"cannot {what} {path}: it differs from this agent in "

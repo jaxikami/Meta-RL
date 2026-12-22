@@ -45,9 +45,6 @@ from metarl.env.pomdp import POMDP_MODE, BiorefinerySensorModel
 from metarl.env.plant import HEAT_LOAD_SCALE, FermentationPlant
 from metarl.env.safe import _LAMBDA_ARRAYS, _LAMBDA_SCALARS, FermentationEnv
 
-# Constraint ids attributed to a reactor in ``reactor_violation_events``.
-REACTOR_CONSTRAINTS = (1, 2, 7, 8)
-
 # The constraint ids a step's alarm vector (``alarms``) reports, in order: a
 # plant's operator sees an overflow or a heat-load exceedance as it happens.
 ALARM_IDS = tuple(range(1, 10))

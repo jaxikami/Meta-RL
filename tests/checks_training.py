@@ -61,7 +61,7 @@ def check_cerl_stages():
     meta = ARMS["meta"]
     assert not stage2.multitask and meta.multitask
     assert all(getattr(scratch, k) == getattr(stage2, k)
-               for k in ("lagrangian", "action_mask", "apn", "apn_soft"))
+               for k in ("lagrangian", "action_mask", "apn"))
     # Both stages refine the shield the evaluation shares (saferl's), so
     # neither looks for a saferl checkpoint to install.
     assert EVAL_SHARED_SHIELD == "saferl"

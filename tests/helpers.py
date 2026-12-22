@@ -20,8 +20,8 @@ PPO_ROOT = os.environ.get("FERMENTATION_PPO_ROOT",
                           os.path.join(os.path.dirname(_ROOT), "Fermentation-PPO"))
 CTX = CONTEXT_SIZE
 T1 = -0.34657359          # clock action of exactly 1.0x
-# Fault kinds that cost the scripted policies nothing, by design of the
-# kinetics (MetaRL_Lean/README: "a row where a tie is expected").
+# Fault kinds that cost the scripted policies nothing: killed yeast regrows
+# within the batch.
 TIE_EXPECTED_KINDS = ("cell_viability",)
 PORTED_MODULES = ("kinetics", "disturbances", "plant", "safe")
 # Fermentation-PPO's safety/ package (and the validation figure from its

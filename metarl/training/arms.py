@@ -32,7 +32,7 @@ from metarl.training.config import (APN_DATA_WORKERS, APN_PENALTY_WEIGHT,
 
 
 class ArmSpec:
-    """Static configuration for one trained arm (see the lean study's)."""
+    """What distinguishes one arm from another: a few on/off switches."""
 
     def __init__(self, name, label, multitask, use_context, lagrangian,
                  action_mask, apn, blurb, warm_start=None):
@@ -76,26 +76,10 @@ class ArmSpec:
         return s
 
 
-# The CERL arm trains in two stages. From a random initialization its held-out
-# score peaks and then drifts: on Narval (Dec 2026) saferl peaked at iteration
-# 290 and collapsed at ~1,000 (training episodes 0 -> 79 violations while the
-# critic's Q held), and seed 1 dipped twice. Trained on from that best
-# checkpoint with the warm start's stabilizers (history frozen, anchor, L2-SP
-# toward the source, no-regression selection), the same policy improved by
-# +5.1 / +2.1 / +0.0% (seeds 0, 2, 1) over 1,300-1,690 iterations without a
-# collapse. saferl is that second stage, so meta starts from a converged CERL
-# agent and is compared against it.
-#
-# Stage 2 trains on the nominal regime with no anchor, selected on the
-# held-out score with stage 1 as the fallback. Until
-# Dec 2026 it trained under the anchor and per-branch no-regression, and a
-# run trained on from it without them on one leak scenario (Rorqual, Dec 9)
-# beat it by +6.7% Pi on the undisturbed tasks: the anchored stage was
-# under-trained. Training stage 2 freely on meta's disturbed distribution
-# instead (fair3, Dec 10) made it worse at once: on ~7 violations per
-# training episode the single policy turned cautious (undisturbed on-spec
-# ethanol 7.07 -> 6.17e7 within 20 iterations of the actor's release) and
-# never beat stage 1. meta runs without the anchor too.
+# saferl trains in two stages: from random weights (saferl_scratch), whose
+# score peaks and then collapses, and on from that run's best checkpoint
+# (saferl), which stays stable. meta starts from saferl and is compared
+# against it.
 ARMS = {
     "saferl_scratch": ArmSpec(
         "saferl_scratch", "SAFERL_SCRATCH", multitask=False,
@@ -120,11 +104,9 @@ ARMS = {
 
 ARM_ORDER = ("saferl", "meta")
 
-# Modules outside metarl that add to ARMS when imported. Rollout workers
-# import them at start-up: a spawned worker does not re-import a package's
-# ``__main__`` (``python -m five_reactor``), so without this an arm registered
-# there is missing in every worker (the Rorqual meta5 run collected and checked
-# in-process after KeyError('meta5')).
+# Modules that add arms to ARMS when imported (the ablation, five_reactor).
+# Worker processes import them at start-up, because they start with a fresh
+# Python that knows only the arms above.
 ARM_MODULES = []
 
 CONTRASTS = (
@@ -262,9 +244,8 @@ def arm_gated(arm):
     """Whether an arm acts through the adaptation gate.
 
     Only a warm-started context arm trained on the disturbed pool. The gate's
-    detector is fitted to the fault flag, so nominal-only training never
-    opens it: in the Narval ablation (Dec 2026) no_multitask's gate stayed at
-    0.00 and every seed evaluated digit for digit as its saferl.
+    detector is fitted to the fault flag, so without faults in training it
+    never opens.
     """
     spec = get_arm(arm)
     return bool(spec.use_context and spec.warm_start and spec.multitask)

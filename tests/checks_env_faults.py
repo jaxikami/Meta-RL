@@ -56,7 +56,7 @@ def _check_reference_policy_and_reward_ordering():
 def _check_fault_coverage(ref_info):
     """Every fault kind hurts a scripted policy on at least one axis.
 
-    As in the lean study: the constraint axis is probed with the open-loop
+    The constraint axis is probed with the open-loop
     recipe (a pump fault only overflows a policy blind to the level) and the
     closed-loop scheduler, the production axis with both.
     """
@@ -86,8 +86,7 @@ def _check_fault_coverage(ref_info):
         print(f"    {kind:<24} {str(c_o):<17} {str(c_c):<17} "
               f"{-loss_o:+.0%} / {-loss_c:+.0%}")
         if kind in TIE_EXPECTED_KINDS:
-            # The lean study's finding: the yeast regrows within the batch, so
-            # a kill costs nothing at any magnitude. Kept as a tie row.
+            # The yeast regrows within the batch: no cost at any size.
             continue
         worse_c = any(v > base_c.get(k, 0) for k, v in c_c.items())
         assert c_o or worse_c or max(loss_o, loss_c) > 0.10, (

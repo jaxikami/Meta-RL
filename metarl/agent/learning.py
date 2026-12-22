@@ -51,7 +51,7 @@ class LearningMixin(WindowMixin):
                min_buffer=None, want_stats=True, train_actor=True):
         """Run one meta-gradient step over a sample of tasks.
 
-        The lean agent's update: the sampled tasks are trained as ONE batch
+        The sampled tasks are trained as ONE batch
         (one optimizer step per network and one Polyak update), the critic
         and encoder first (with the KL, auxiliary and gate losses), then the
         actor (SAC loss, APN safety gradient and mapping penalty, all

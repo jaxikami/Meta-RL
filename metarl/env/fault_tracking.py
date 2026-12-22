@@ -21,16 +21,10 @@ CONSEQUENCE_ONLY_FAULTS = {"storage_capacity": (3,), "cooling_capacity": (9,)}
 
 # A mismatched plant (``task["mismatch"]``) is off-model from its first step.
 # ``fault_label`` reports one from t = 0, as the fault kind it most resembles
-# (the gate's target, and the fault classifier's, which has no mismatch class:
-# a class of its own would change the networks' shapes), only for a flow term
-# at least this far from its nominal value. Labelling every training mismatch
-# (fair3/fair4, Dec 2026) taught the gate to open on plants that look nominal:
-# 0.3-0.4 open on the undisturbed held-out tasks against 0.01-0.08 before,
-# and meta's actor then acted there. The rate terms are not labelled: saferl
-# lost nothing on tier 3's rate mismatches (fair4 Pi 6.9-7.2e7 against 6.6e7
-# undisturbed), and only the flow ones hurt it (feed_curve 4.6e7, drain_head
-# -3.0e8). feed_curve 0.85 delivers 1.27x the command at u = 0.2; drain_head
-# 0.25 drains 1.19x the modelled flow from a full vessel.
+# (the target of the gate and of the fault classifier), but only for a flow
+# term at least this far from its nominal value. Labelling smaller errors too
+# taught the gate to open on healthy plants. Rate terms are not labelled: they
+# cost saferl nothing.
 MISMATCH_LABEL = {"feed_curve": ("feed_gain", 0.15),
                   "drain_head": ("downstream_rate", 0.25)}
 

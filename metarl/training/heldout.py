@@ -1,8 +1,8 @@
 """Held-out checks: scoring, and which fault kinds the gate may open for.
 
 The blended held-out score that checkpoint selection and early stopping read,
-and the per-kind comparison with a warm-start source. The checks run in ``workers.RolloutPool``
-when one is passed.
+and the per-kind comparison with a warm-start source. The checks run in
+``workers.RolloutPool`` when one is passed.
 """
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
@@ -74,7 +74,7 @@ def blended_heldout_score(env, agent, tasks, z_mode="mean", disturbed=True,
                           pool=None, gate_skip=()):
     """Held-out score blending the undisturbed set with HELDOUT_DISTURBANCES.
 
-    The lean study's blend (see its docstring): ``violations``, ``reward``,
+    ``violations``, ``reward``,
     ``on_spec_ethanol`` and ``score`` are the blend, ``viol_worst`` the worst
     single episode anywhere, ``gate_violations`` / ``gate_viol_tail`` what
     the feasibility gate reads (``gate_viol_worst`` the gated branches' worst

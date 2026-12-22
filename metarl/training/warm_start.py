@@ -83,12 +83,8 @@ def training_shield(spec, agent):
     """Hold the evaluation's shared shield fixed, or refine the arm's own.
 
     An arm evaluated through ``EVAL_SHARED_SHIELD``'s KineticNet trains and
-    is selected through it too. In the Rorqual run meta refined its own copy
-    for 1,620 iterations: at its selected check the gate was shut (0.02) on
-    the undisturbed tasks, so saferl's actor acted, yet it scored 1.25
-    violations and 7.19e7 on-spec ethanol there against saferl's 2.94 and
-    7.09e7. Selection and early stopping were ranking the refined shield,
-    which the evaluation then swapped out.
+    is selected through it too; otherwise the held-out checks would reward a
+    better shield that the evaluation then swaps out.
     """
     path = install_shared_shield(agent, spec)
     if path is None:

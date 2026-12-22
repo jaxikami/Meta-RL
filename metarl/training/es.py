@@ -1,22 +1,18 @@
-"""The meta actor's z-correction learned from paired plant branches (ES).
+"""Evolution strategies (ES): learn how meta's actor responds to z.
 
-The critic could not rank the small action changes the correction makes (at
-one state it rated the corrected and saferl's actions within +-0.05, while
-the correction cost ~0.07 a step), so an actor trained on its gradient
-followed noise and lost 0.3-0.6 of the post-onset reward, even with no fault
-(fair6, Dec 2026). This learns the same FiLM weights from the plant itself:
-each scenario (a task and fault schedule drawn as training draws them) runs
-once up to its first fault onset, is snapshotted, and continues from that
-snapshot under antithetic pairs of perturbed corrections. Their score
-difference (on-spec ethanol less the violation price, ``violation_price``)
-is exact for that scenario: no critic, no bootstrapping, and the rollouts
-act as deployment does (posterior mean, the learned gate, the shield).
+meta's correction of saferl changes actions only slightly, too little for the
+critics to tell good from bad. So it is measured directly on the plant:
 
-The weights move in a fixed random subspace of ``META_ES_SUBSPACE``
-directions (Li et al. 2018, intrinsic dimension): with a few dozen pairs an
-iteration, evolution strategies (Salimans et al. 2017) on all 12,288 FiLM
-weights would see ~0.4% of the gradient each step. The subspace coordinates
-take Adam steps along the estimate and decay toward zero, saferl's policy.
+1. Run an episode up to its first fault and save the state.
+2. Continue from there twice, once with a small random change of the actor's
+   FiLM weights and once with the opposite change.
+3. The difference in score (ethanol less the price of violations) says which
+   way to move the weights.
+
+One ``es_step`` averages this over META_ES_PAIRS pairs in each of
+META_ES_SCENARIOS episodes. The 12,288 weights are too many to search one by
+one, so they move along META_ES_SUBSPACE fixed random directions. They decay
+toward zero, where meta equals saferl.
 """
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────

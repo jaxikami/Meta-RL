@@ -170,7 +170,7 @@ class MultiTaskReplayBuffer:
 
         Each transition is paired with the episode's previous
         ``min(k, window)`` transitions, exactly the context its action was
-        taken under online. Returns (batch, rows, lo, hi); see the lean agent.
+        taken under online. Returns (batch, rows, lo, hi).
         """
         batch, rows, lo, hi = self.sample_windows_np(
             task_id, batch_size, window, chunk_len=chunk_len, starts=starts)

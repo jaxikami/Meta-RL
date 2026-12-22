@@ -89,10 +89,7 @@ class HeldoutChecks:
     """A run's held-out checks: scored, logged, and the best one saved.
 
     A warm-started arm falls back to its source's policy (the crash guard):
-    a check replaces it only with a higher smoothed held-out score. Runs
-    trained on a single scenario without it (Dec 2026) collapsed: all three
-    drain_head seeds and one feed_gain seed diverged ~140 iterations after
-    the actor's release.
+    a check replaces it only with a higher smoothed held-out score.
 
     With ``META_GATE_BY_KIND`` the gate of a selected check opens only for the
     fault kinds on which the corrected policy beat the source.

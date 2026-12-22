@@ -116,6 +116,25 @@ number of episodes. On 88 logged checks this accepts the same 42 as a limit of
 **`SELECT_MAX_VIOL = 3`** is a first guess. Check it against a trained
 `saferl`.
 
+## Tests and faults
+
+**`EVAL_MISMATCH`** (`fault_config.py`). Chosen with scripted recipes, so that
+each error costs something: 40 % of the good ethanol (`hydrolysis`,
+`cell_death`, `drain_head`), 10 h above the cooling capacity
+(`xylose_uptake`), or many hours of overflow (`feed_curve`). Errors in the
+other rate terms cost less than 1 %.
+
+**The training ranges of the faults** were set on an earlier version of the
+plant, and those of `downstream_rate` and `cooling_capacity` were never
+calibrated. Check them against a trained `saferl` before relying on one fault.
+
+**`CAP_OFFSET_MAX = 0.475`** (`metarl/agent/shield.py`). With the original
+limits the shield could follow a tank down to 80 % of its size, but the tests
+go to 65 %, where it kept discharging into a full tank.
+
+**`AUX_DRAW_WEIGHT = 30`** (`five_reactor/config.py`). With a weight of 1 the
+draw was decoded no better than by always guessing the mean (error 0.10).
+
 ## Evaluation
 
 **`EVAL_SHARED_SHIELD = "saferl"`.** `meta` used to keep refining its own

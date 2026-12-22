@@ -25,30 +25,21 @@ from metarl.agent.observer import NominalSoftSensor
 # MultiHeadAPN.safety_loss()'s hinge, per sample so the gate can weight it.
 SAFETY_SHARPNESS = 50.0
 SAFETY_EPS = 1e-3
-# Rows per apn.project call in the update. ROCm's batched solve
-# (hipblasSgetrsBatched) fails with HIPBLAS_STATUS_ALLOC_FAILED at 2048 rows
-# (the meta arm's 4 x 512) on an RX 9070 XT with 17 GB free; 1024 runs.
+# Rows per apn.project call in the update: AMD's batched solver fails at 2048.
 PROJECT_CHUNK = 1024
-# Ceiling of L3's located capacity limits (their floors), per constraint
-# group: storage overflow (3) and heat load (9). AdaptiveBackoff's own (0.15
-# and 0.25) put the lowest caps the shield can enforce at 0.80 S_MAX and 0.70
-# MAX_HEAT_LOAD, enough for Safe PPO's evaluation faults (0.90 tank, 0.80
-# cooling) but not for meta's training ranges (down to 0.75 and 0.65) or T1's
-# extremes (0.65 and 0.52): with a 0.65 tank the shield kept draining into a
-# 0.80 wall 23% past the real cap once calibrate() had located it.
-# 0.475 = (1 - buffer) x 0.5 follows either cap down to half its rating.
+# How far the shield may lower its tank (3) and heat (9) limits once a fault
+# has reduced the real capacity. 0.475 follows a capacity down to half its
+# rating; AdaptiveBackoff's own values stop at 0.80 and 0.70, above the
+# smallest tank and cooling capacity this study uses.
 CAP_OFFSET_MAX = {3: 0.475, 9: 0.475}
 
 
 class ShieldBackoff(AdaptiveBackoff):
     """AdaptiveBackoff whose located capacity limits may reach CAP_OFFSET_MAX.
 
-    Only the floor goes deeper. The alarm-rate rule keeps Safe PPO's ceiling
-    (or the floor, if higher): after a cap drops below the operating point,
-    the plant alarms every step until the level or load has come down, and
-    those alarms say nothing new. Letting them raise the storage buffer to
-    0.475 overshot the 0.33 a 0.65 tank needs, and the fixed-rate recipe lost
-    10% on-spec.
+    Only the floor goes deeper. The alarm-rate rule keeps its own ceiling (or
+    the floor, if higher): after a capacity drops, the plant alarms every step
+    until the level or load has come down, and those alarms say nothing new.
     """
 
     def update(self, violation_counts):

@@ -25,7 +25,7 @@ class FiLM(nn.Module):
 
 
 class MLPTrunk(nn.Module):
-    """Hidden layers conditioned on the latent z (the lean agent's trunk).
+    """Hidden layers conditioned on the latent z.
 
     Plain: Linear -> LayerNorm -> FiLM(z) -> ReLU per layer. Residual (pre-LN,
     SimBa / BRO): the first Linear embeds the input into a residual stream,

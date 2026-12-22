@@ -28,11 +28,8 @@ _WORKER_AGENTS = {}
 
 
 # Thread-pool sizes a spawned worker's libraries read when they load. The
-# workers run in parallel, one per core, so each gets one thread of every
-# pool, not only torch's intra-op one: on Narval (Dec 2026) workers that
-# inherited the jobs' OMP_NUM_THREADS=4 evaluated 15-35x slower than on
-# Rorqual (saferl's 4,600 episodes on 12 workers: 4,746-9,853 s against
-# 278-338 s), while training slowed only 2x.
+# workers run in parallel, one per core, so each library gets one thread:
+# more made evaluations up to 35 times slower.
 _WORKER_THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                        "MKL_NUM_THREADS", "FLEXIBLAS_NUM_THREADS",
                        "BLIS_NUM_THREADS", "NUMBA_NUM_THREADS")

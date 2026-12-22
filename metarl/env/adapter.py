@@ -247,15 +247,9 @@ class MetaPlantMixin(FaultTrackingMixin):
         of the episode, then the Lagrange multipliers over ``lagrange_max``.
         Nothing that acts reads it.
 
-        The multipliers price every violation in the reward, rise 0.5 per
-        violated step to their cap and decay with a half-life of ~830 steps,
-        so after a fault a hidden penalty scales the same transition's reward
-        several-fold. Trained freely on faulted episodes with them unseen,
-        the critics misled the actor: a no-z arm from fair2's saferl lost 29%
-        of its held-out score in 120 iterations, and 18% without the plant-
-        model mismatch, but gained 1-6% with fixed penalties instead of the
-        multipliers, and 3.5% on faultless varied tasks (Dec 2026,
-        temp_test/diag_release.py).
+        The critics need the multipliers because these scale the reward:
+        without them, the same transition is worth several times more or less
+        after a fault for no visible reason.
 
         Returns:
             Float32 array of shape (PRIVILEGED_STATE_DIM,), finite.

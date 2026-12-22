@@ -108,13 +108,11 @@ def actor_z_sensitivity(agent, task, n_states=Z_INFORM_PROBE_STATES, seed=0):
 
     Scores ``n_states`` observations of one undisturbed episode (on a fresh
     environment, so no evaluated arm's duals move) under two prior draws of
-    z with the gate forced open. Encoder separability alone passed a meta
-    arm whose FiLM weights were exactly 0, since z was separable and unread.
+    z with the gate forced open. This catches an actor that ignores a
+    perfectly good z.
 
     The gap is the actor's own action (before the mask and the APN) on the
-    stage's free dimensions. Averaged over all twelve executed dimensions,
-    the stage-locked ones (which no input moves) diluted it: the 810-iteration
-    meta checkpoint read 0.008 that way and 0.032 on the free ones.
+    stage's free dimensions: the locked ones never move and would dilute it.
     """
     env = make_arm_env(ARMS["meta"])
     m = _z_rollout(env, agent, task, None, z_mode="mean", keep_states=True)
@@ -134,7 +132,7 @@ def actor_z_sensitivity(agent, task, n_states=Z_INFORM_PROBE_STATES, seed=0):
 def z_informativeness(episodes=None):
     """Gate: does z carry task information the actor actually acts on?
 
-    The lean study's five probes per scenario (separability, swapped-latent
+    Five probes per scenario (separability, swapped-latent
     action change, prior-scale sensitivity, wrong / zeroed latent cost,
     metric spread), with probes 2 and 3 on observations after the onset.
     Faults that rotate over reactors resolve per task index.

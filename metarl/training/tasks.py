@@ -76,9 +76,8 @@ def make_task_pool(n, seed=0, ood=False):
 def corner_risk(task):
     """Overflow-proneness of a task, as a scalar (higher is more prone).
 
-    The lean study's ``feed_solids * feed_gain / feed_gx``, at the most
-    over-delivering pump of the three. A heuristic: revisit it if a run
-    overflows on a task this ranks mid-pool.
+    A rule of thumb: ``feed_solids * feed_gain / feed_gx``, for the pump that
+    delivers the most.
     """
     ctx = np.asarray(task["context"], dtype=float)
     gains = ctx[CTX_GAIN:CTX_GAIN + N_REACTORS]

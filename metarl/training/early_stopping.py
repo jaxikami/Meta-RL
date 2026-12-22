@@ -11,10 +11,8 @@ import numpy as np
 from metarl.training.config import TIME_BUDGET_H
 
 
-# PLANT_TIME_BUDGET_H counts from the start of the process, not of one
-# training run: a cluster job that trains both CERL stages (train_saferl), or
-# trains and then evaluates (the ablation), stops training against the same
-# clock as its Slurm time limit.
+# The time budget counts from the start of the process, like a cluster job's
+# time limit, even when the process trains several arms.
 _PROCESS_START = time.monotonic()
 
 
@@ -28,7 +26,7 @@ def time_budget_stop():
 
 
 class EarlyStopper:
-    """Feasibility-gated plateau / divergence stopping (the lean study's).
+    """Feasibility-gated plateau / divergence stopping.
 
     Until any check is feasible, progress is a lower violation mean or worst
     episode. From the first feasible check on, progress is a feasible check

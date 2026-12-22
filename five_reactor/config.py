@@ -50,19 +50,15 @@ CHANGE_STRUCT_OFFSET = 0.30
 SUPPORT_SD = 2.0
 
 # ─── Training and selection ───────────────────────────────────────────────────
-# Weight of the downstream-draw entry in the aux regression of the task
-# descriptor (every other entry 1). Unweighted, it is one of 31 targets, and
-# within training its spread after the change is (0.08 / 0.20)^2 = 0.16 in
-# standardised units: knowing m was worth ~0.5% of the aux loss over knowing
-# only that the change had acted. The Rorqual run's decoded-draw error stayed
-# at 0.09-0.10 on the held-out m = 1.15 / 1.30 / 1.45, which a constant 1.30
-# scores (0.10). 30 makes that spread count about as much as all the other
-# entries together. A first guess, not tuned.
+# How much more predicting the draw counts than predicting any other plant
+# parameter, when training z. With 1, z showed that the change had happened but
+# not how large it was. 30 is a first guess.
 AUX_DRAW_WEIGHT = float(os.environ.get("PLANT_FIVE_AUX_DRAW_WEIGHT", 30.0))
 # Held-out magnitudes, inside the training distribution (mean, +-1.9 SD), so
 # selection never sees the evaluation's tails.
 HELDOUT_MAGNITUDES = (1.15, 1.30, 1.45)
-# The three-reactor gate (3 mean / 12 worst-episode events) scaled by 5/3.
+# Most violation events per episode: on average, and in the worst episode. The
+# main study's limits scaled to five reactors.
 SELECT_MAX_VIOL = 5.0
 SELECT_MAX_WORST_VIOL = 20.0
 EARLY_STOP_PATIENCE = int(os.environ.get("PLANT_EARLY_STOP_PATIENCE", 50))

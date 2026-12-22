@@ -48,28 +48,23 @@ def _on_rollout_device(module):
     return copy.deepcopy(module).to(ROLLOUT_DEVICE)
 
 
-# The lean study used 5 latent dimensions for a 6-entry task descriptor; the
-# plant's descriptor has 18 (three reactors' gains, leaks, kinetic activity
-# and contamination, the feed, the downstream rate, turnaround time, storage
-# volume and cooling capacity), and the latent must also say WHICH reactor a
-# fault is in. Under POMDP, z also tracks hidden biochemical states (true Eth,
-# G, Cell, inhibitors, lot titers) across reactors, so it uses 16 dimensions.
+# Width of z. On the partly hidden plant it must also track the hidden
+# concentrations, so it is wider.
 LATENT_DIM = 16 if POMDP_MODE else 8
 LOG_STD_MIN, LOG_STD_MAX = -5.0, 2.0
 PRE_TANH_CLIP = 9.0
 LOG_ALPHA_MIN, LOG_ALPHA_MAX = -5.0, 3.0
 ENTROPY_TERM_CLIP = 50.0
 
-# Network-architecture identifier stamped in every checkpoint.
-# v2: cross-reactor attention over each reactor's GRU history (the
-# Fermentation-PPO policy), not over single-step readings.
+# Name of the network architecture, stored in every checkpoint: a checkpoint
+# with another name does not load.
 NET_ARCH = "plant_history_v2"
 
 # Length of one pre-drawn colored exploration sequence, in control steps. An
 # episode is 120 (600 h at 5 h).
 EXPLORE_NOISE_LEN = 256
 
-# Hard bound on the encoder's posterior means (see the lean agent).
+# Largest value of the encoder's mean of z, so that z cannot run away.
 MU_CLAMP = 6.0
 
 

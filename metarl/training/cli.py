@@ -1,52 +1,19 @@
-"""Train and evaluate safe RL against meta-RL on the three-reactor plant.
+"""The commands behind ``python -m metarl <mode>``, run from the repository root.
 
-    arm       multi-task + latent z   Lagrangian   stage mask   APN
-    -----------------------------------------------------------------------
-    saferl          no                   yes          yes       hard: Safe PPO's multi-head APN
-    meta           yes                   yes          yes       hard: the same APN, from
-                                                                saferl's refined KineticNet
-
-    ADAPT  = meta   - saferl      what meta-RL adds on top of safe RL
-
-The lean study's protocol (``MetaRL_Lean/train_lean.py``) on the plant of
-three heterogeneous reactors and a central storage tank. ``saferl`` trains
-on the single undisturbed nominal task and meets uncertainty first at
-evaluation; ``meta`` trains on a fresh prior task every episode, with
-mid-episode faults on one reactor (or all, or the plant's feed tanks or its
-storage tank). Both arms run Safe PPO's multi-head APN (``metarl.apn``):
-exact heads for the mass balances and the titer floor, learned heads for
-purity and the plant heat load, its L3 adaptation and its safety gradient.
-Faults that hide from the observation remain for meta to adapt to. The plant is Fermentation-PPO's (``metarl.env``), and both arms run
-on Safe PPO's environment. ``meta`` starts from saferl's trained policy,
-acts through it until its adaptation gate opens, and falls back to it unless
-a check beats saferl's held-out score.
-
-Every table reports violations AND on-spec ethanol, and verdicts require both
-axes.
-
-Run ``python -m metarl <mode>`` from the repository root. Modes (default
-``all``):
-
-    train_saferl       train the safe-RL arm on the nominal task, in two
-                       stages: saferl_scratch (skipped when trained), then
-                       saferl from its best checkpoint
-    train_saferl_scratch  stage 1 alone
-    train_meta         meta-train PEARL over the disturbed task pool
-    train_apn          generate the APN's KineticNet data and train it
-    evaluate           every arm on every scenario, both metric axes
-    z_informativeness  gate: does the meta arm's z carry task information
-                       the actor acts on?
+    train_saferl       train saferl in its two stages (saferl_scratch, saferl)
+    train_saferl_scratch   the first stage alone
+    train_meta         train meta, first training saferl if it is missing
+    train_apn          make the shield's training data and train KineticNet
+    evaluate           test both arms on every scenario
+    z_informativeness  test whether meta's actions really depend on z
     plot_curves        redraw the training curves from the logs
     plot_eval          redraw the evaluation figures from eval.json
-    report_eval        the corrected meta - saferl tests (per tier, Holm)
-                       from eval.json, added to eval_summary.json
-    plot_trajectories  schedule (Gantt) and control charts of both arms on
-                       one task per scenario [scenario ...]
-    all              train saferl -> meta -> evaluate -> z_informativeness
+    report_eval        redo the significance tests from eval.json
+    plot_trajectories  draw single episodes of both arms [scenario ...]
+    all                train saferl, train meta, evaluate, z_informativeness
+                       (the default)
 
-Environment variables: ``PLANT_SEED`` (default 0), ``PLANT_RUN_TAG``
-(subfolder for checkpoints, logs and plots), ``PLANT_HELDOUT_WORKERS``,
-``PLANT_DEVICE``.
+The README lists the environment variables that change a run.
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────

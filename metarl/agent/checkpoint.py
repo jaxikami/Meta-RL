@@ -9,9 +9,8 @@ import torch
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.agent.common import device
 
-# net_config entries since removed, at the value that makes a checkpoint
-# carrying them equivalent to one without (the oracle-task headroom test's
-# flag, Dec 2026: every checkpoint saved from then to its removal has it).
+# Options that no longer exist but that older checkpoints still store, with
+# the value that means "not used".
 RETIRED_NET_KEYS = {"oracle_task": False}
 
 # net_config entries that describe only what a context agent adds; compared

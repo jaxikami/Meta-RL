@@ -1,16 +1,12 @@
 #!/bin/bash
 # Step 1 (CPU, under an hour):
-#   1. make sure the shield's KineticNet is current (retrained only if not);
-#   2. check the whole shield against the plant (am_plot/am_validation.png);
-#   3. run both smoke tests, so a broken environment stops the chain before
-#      it spends GPU hours.
-# Sized from Rorqual (Nov 2026), rounded to 0.5 GB / 0.5 h: measured 12:38 and 2.19 GB with a KineticNet retrain.
-# Narval (Dec 2026: A100, older CPUs than Rorqual's) measured 5:32 without a KineticNet retrain
-# and timed out at 15:20 with one (the retrain alone ~14 min), so 45 min.
+#   1. ensure KineticNet is current (retrained only if missing or stale);
+#   2. validate the shield against the plant (am_plot/am_validation.png);
+#   3. run both smoke test suites (tests/checks_*.py in parallel + five_reactor).
+# Sized for up to 7 parallel smoke-test processes (6 GB) and Narval's CPU speed.
 #SBATCH --job-name=metarl-01-apn-smoke
 #SBATCH --cpus-per-task=16
-# 2.5 GB, in MB: Slurm takes whole numbers.
-#SBATCH --mem=2560M
+#SBATCH --mem=6144M
 #SBATCH --time=00:45:00
 #SBATCH --output=slurm_logs/%x-%j.out
 source cluster/env.sh
@@ -25,11 +21,11 @@ else
     kinetic_current
 fi
 
-# A failed check is reported, not fatal: training does not depend on it.
+# A failed validation check is reported, not fatal.
 python -c "import sys; from metarl.apn.validate import run_validation; sys.exit(0 if run_validation(workers=12) else 1)" \
     || echo "APN VALIDATION: SOME CHECKS FAILED (see above)"
 
-# The smoke tests use their own scratch outputs, not the run tag's.
+# Smoke tests use scratch outputs and test both exact-MDP parity and POMDP.
 env -u PLANT_RUN_TAG -u PLANT_TIME_BUDGET_H -u PLANT_POMDP python tests/smoke_test.py
 env -u PLANT_RUN_TAG -u PLANT_TIME_BUDGET_H -u PLANT_POMDP python five_reactor/smoke_test.py
 echo "step 1 done"

@@ -1,33 +1,21 @@
 #!/bin/bash
-# Sourced by the ablation jobs (steps 9-12): the designs and one run per array
-# task (metarl/ablation.py). Two designs share each seed's saferl and the
-# full variant:
-#   FACTORIAL_CONFIGS  z x multi-task: splits ADAPT = meta - saferl into
-#                      inference and the disturbed training distribution.
-#   LAYER_CONFIGS      the rest of the leave-one-out: each CERL layer (the
-#                      Lagrangian, the stage mask, the APN) and the warm start
-#                      removed from meta in turn. With full, no_z and
-#                      no_multitask from the factorial, the full leave-one-out.
+# Sourced by the ablation jobs (steps 9-12, metarl/ablation/):
+#   FACTORIAL_CONFIGS  z x multi-task (splits ADAPT into inference vs faults)
+#   LAYER_CONFIGS      remaining leave-one-out layers (Lagrangian, mask, APN, warm start)
 FACTORIAL_CONFIGS=(full no_z no_multitask no_z_multitask)
 LAYER_CONFIGS=(no_lagrangian no_mask no_apn no_warmstart)
 SEEDS=(0 1 2)
-ABL_TAG="${ABL_TAG:-ablation_fair2}"
+ABL_TAG="${ABL_TAG:-ablation_${PLANT_RUN_TAG}}"
 
-# Every run trains and then evaluates in the same job (46 scenarios x 100
-# tasks in the worker pool, a few minutes): steps 9-11 set their training
-# budget below their time limit to leave room for it.
-
-# Array task i of a design: config CONFIGS[i / 3] with seed SEEDS[i % 3].
-# Sets $config and $seed. Usage: pick_run FACTORIAL_CONFIGS
+# Map SLURM_ARRAY_TASK_ID to (config, seed). Usage: pick_run FACTORIAL_CONFIGS
 pick_run() {
     local -n configs="$1"
-    local i="$SLURM_ARRAY_TASK_ID" n="${#SEEDS[@]}"
+    local i="${SLURM_ARRAY_TASK_ID:-0}" n="${#SEEDS[@]}"
     config="${configs[$((i / n))]}"
     seed="${SEEDS[$((i % n))]}"
 }
 
-# Train and evaluate one (config, seed); skipped when its record already
-# holds an evaluation, so a resubmitted array redoes only what is missing.
+# Train and evaluate one (config, seed); skips runs whose record already has 'eval'.
 ablation_run() {
     local config="$1" seed="$2"
     export PLANT_SEED="$seed"
@@ -41,10 +29,7 @@ ablation_run() {
     python -m metarl.ablation --_run "$config"
 }
 
-# A warm-started variant needs its seed's saferl from step 9.
+# Require the seed's saferl checkpoint from step 9.
 need_saferl() {
-    local f
-    for f in saferl.pth saferl_best.pth; do
-        [ -f "policy/$ABL_TAG/seed$1/$f" ] || { echo "missing policy/$ABL_TAG/seed$1/$f: run step 9 first"; exit 1; }
-    done
+    need_checkpoint "$ABL_TAG/seed$1" saferl "run step 9 first"
 }

@@ -18,32 +18,38 @@ version: a newer one weakens the shield.
 ## 2. Submit
 
 ```bash
-export SBATCH_ACCOUNT=<account> PLANT_RUN_TAG=myrun ABL_TAG=ablation_myrun
+export SBATCH_ACCOUNT=<account> PLANT_RUN_TAG=myrun
 ```
 
 Then choose one:
 
 | command | what runs |
 |---|---|
-| `bash cluster/submit_main.sh` | the main study only (steps 2–5); needs step 1 once |
-| `bash cluster/submit_all.sh` | everything, each step waiting for the ones it needs |
-| `ABLATION=0 bash cluster/submit_all.sh` | everything except the ablation |
+| `bash cluster/submit_main.sh` | main study: steps 2–5 and 13 (auto-runs step 1 if KineticNet is missing) |
+| `bash cluster/submit_all.sh` | everything (steps 1–13), each waiting on its dependencies |
+| `ABLATION=0 bash cluster/submit_all.sh` | everything except the ablation (steps 9–12) |
 | `LAYERS=0 bash cluster/submit_all.sh` | everything except step 11 |
+| `FIVE=0 bash cluster/submit_all.sh` | everything except five-reactor (steps 6–8) |
 | `mkdir -p slurm_logs; sbatch cluster/04_evaluate.sbatch` | one step |
 
-Use the account's base name; Slurm adds `_cpu` or `_gpu`. For the partly
-hidden plant, also `export PLANT_POMDP=1`, with its own run tag.
+Optional environment variables:
+- `PLANT_POMDP=1`: run the partly hidden biorefinery POMDP (use its own `PLANT_RUN_TAG`).
+- `GPU=a100:1`: override `--gpus` on GPU jobs (needed on Narval; Rorqual uses the default `h100:1`).
+- `SMOKE=1` / `TRAJ=0`: on `submit_main.sh`, force step 1 first or skip step 13.
+- `ABL_TAG`: ablation folder prefix (defaults to `ablation_$PLANT_RUN_TAG`).
+
+Use the account's base name; Slurm adds `_cpu` or `_gpu`.
 
 **Do not run `git pull` while jobs are queued or running.** They load the code
 when they start, so they would mix two versions.
 
 | step | what it does | needs | limit |
 |---|---|---|---|
-| 1 | make KineticNet if missing, check the shield, run both smoke tests | – | 45 min |
+| 1 | make KineticNet if missing, check the shield, run both smoke tests | – | 6 GB, 45 min |
 | 2 | train `saferl` (both stages) | 1 | GPU, 11 h |
 | 3 | train `meta` | 2 | GPU, 30 h |
 | 4 | evaluate both | 3 | 10 h |
-| 5 | z test | 3 | 40 min |
+| 5 | z test (`metarl/evaluation/z_test.py`) | 3 | 40 min |
 | 6 | five reactors: scripted reference | 1 | 30 min |
 | 7 | five reactors: train both arms | 1 | GPU, 30 h each |
 | 8 | five reactors: evaluate | 7 | 10 h |
@@ -51,7 +57,7 @@ when they start, so they would mix two versions.
 | 10 | ablation: `full`, `no_z`, `no_multitask`, `no_z_multitask` | 9 | GPU, 12 runs, 32 h each |
 | 11 | ablation: `no_lagrangian`, `no_mask`, `no_apn`, `no_warmstart` | 9 | GPU, 12 runs, 32 h each |
 | 12 | ablation: summary and figures | 10, 11 | 10 min |
-| 13 | schedule and control charts | 4 | 30 min |
+| 13 | schedule and control charts (`metarl/evaluation/trajectories.py`) | 4 | 30 min |
 
 The limits fit Narval, which is 2 to 9 times slower than Rorqual. On Rorqual,
 `saferl` took about 1 h and `meta` about 3 h.

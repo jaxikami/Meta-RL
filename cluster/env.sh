@@ -1,7 +1,6 @@
 #!/bin/bash
-# Sourced by every job: the Python environment and the limits all jobs share.
-# Jobs run from the repository root: submit them from there, as
-# `sbatch cluster/NN_....sbatch`.
+# Sourced by every job: Python environment, shared limits and pre-flight checks.
+# Submit from the repository root: `sbatch cluster/NN_....sbatch`.
 set -euo pipefail
 
 VENV="${METARL_VENV:-$HOME/venvs/metarl}"
@@ -11,36 +10,37 @@ cd "$SLURM_SUBMIT_DIR"
 
 export MPLBACKEND=Agg
 export PYTHONUNBUFFERED=1
-# The main process steps the networks; each worker pins itself to one thread.
+# The main process steps the networks; rollout workers pin themselves to 1 thread.
 export OMP_NUM_THREADS=4
-# Every job writes to policy/<tag>/ and results/{log,plot}/<tag>/ (the
-# five-reactor study under five_reactor/), so one tag ties the steps together.
-export PLANT_RUN_TAG="${PLANT_RUN_TAG:-fair5}"
+export PLANT_RUN_TAG="${PLANT_RUN_TAG:-main}"
 export PLANT_POMDP="${PLANT_POMDP:-0}"
-# GPU memory cap for the process, in GiB: 14 GiB = 15.0 GB. Training measured
-# ~1.6 GB, so the cap only turns a runaway into an error.
+# Cap GPU memory at 14 GiB (~15.0 GB) so a runaway errors instead of growing.
 export PLANT_GPU_MEM_GB=14
-# Every job's --time is sized from Narval (Dec 2026), the slowest cluster run
-# so far (2-9x Rorqual: the episodes run on the CPU); its comment gives both
-# clusters' measurements.
-# Each training job sets PLANT_TIME_BUDGET_H just under its own time limit:
-# training then stops itself, saving its checkpoints and log as on an early
-# stop, before Slurm would kill it.
 
-# The process tree measured ~7 GB with 8 workers: ~0.65 GB per worker, plus
-# the main process, plus up to ~1.9 GB of replay once the buffer is full.
-# Each job sets its worker count to stay under its 16 GB --mem.
+# Set the worker-pool size (~0.65 GB per worker, plus ~1.9 GB replay buffer).
 workers() {
     export PLANT_HELDOUT_WORKERS="$1"
     export PLANT_EVAL_WORKERS="$1"
     export PLANT_APN_WORKERS="$1"
 }
 
-# Exit status 0 when policy/apn_kinetic.pth exists and has every learned head.
+# Exit 0 when policy/apn_kinetic.pth exists and holds every learned head.
 kinetic_current() {
     python -c "import sys; from metarl.apn.apn import MultiHeadAPN; sys.exit(0 if MultiHeadAPN().load_kinetic(map_location='cpu') else 1)"
 }
 
+# Require a trained checkpoint (best or final) for one arm under a run tag.
+need_checkpoint() {
+    local tag="$1" arm="$2" hint="${3:-}"
+    if [ -f "policy/$tag/${arm}_best.pth" ] || [ -f "policy/$tag/${arm}.pth" ]; then
+        return 0
+    fi
+    echo "missing policy/$tag/${arm}{_best,}.pth${hint:+: $hint}"
+    exit 1
+}
+
 banner() {
-    python -c "import os, torch; print('cuda:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '-', '| cpus usable:', len(os.sched_getaffinity(0)), '| run tag:', os.environ['PLANT_RUN_TAG'], '| pomdp:', os.environ.get('PLANT_POMDP', '0'), '| workers:', os.environ.get('PLANT_HELDOUT_WORKERS'))"
+    local rev
+    rev="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    python -c "import os, torch; print('commit:', '$rev', '| cuda:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '-', '| cpus usable:', len(os.sched_getaffinity(0)), '| tag:', os.environ['PLANT_RUN_TAG'], '| pomdp:', os.environ.get('PLANT_POMDP', '0'), '| workers:', os.environ.get('PLANT_HELDOUT_WORKERS'))"
 }

@@ -67,18 +67,17 @@ class TokenMixer(nn.Module):
 class _TokenQ(nn.Module):
     """One Q network: (history feature, action) reactor tokens into a wide trunk."""
 
-    def __init__(self, action_dim, cond_dim, hidden, depth, use_film,
-                 layer_norm, residual, token_hidden, mixer_layers, mixer_heads,
-                 feature_dim):
+    def __init__(self, action_dim, cond_dim, feature_dim, net):
         super().__init__()
+        token_hidden, hidden = net["critic_token_hidden"], net["critic_hidden"]
         self.n_reactors = N_REACTORS
         self.per = int(action_dim) // N_REACTORS
         self.embed = nn.Linear(int(feature_dim) + self.per, token_hidden)
         self.slot = nn.Parameter(0.02 * torch.randn(N_REACTORS, token_hidden))
-        self.mixer = TokenMixer(token_hidden, mixer_layers, mixer_heads)
-        self.trunk = MLPTrunk(N_REACTORS * token_hidden, hidden, depth,
-                              cond_dim, use_film=use_film,
-                              layer_norm=layer_norm, residual=residual)
+        self.mixer = TokenMixer(token_hidden, net["mixer_layers"],
+                                net["mixer_heads"])
+        self.trunk = MLPTrunk(N_REACTORS * token_hidden, hidden, net["depth"],
+                              cond_dim)
         self.head = nn.Linear(hidden, 1)
 
     def forward(self, feat, action, cond):
@@ -95,23 +94,16 @@ class Critic(nn.Module):
     Each reactor's token is its history feature (``ReactorHistory``, already
     attended across the reactors) and its action; the tokens are mixed (the
     joint action couples the reactors through the tank) and flattened into a
-    FiLM trunk conditioned on z, with the task descriptor and then the plant's
-    privileged state appended when the agent's critics see them
-    (``PEARLAgent._critic_cond``).
+    FiLM trunk conditioned on ``cond``: z, the true plant parameters and the
+    plant's privileged state (``PEARLAgent._critic_cond``).
     """
 
-    def __init__(self, obs_dim, action_dim, latent_dim, hidden=1024, depth=3,
-                 use_film=True, layer_norm=True, residual=False,
-                 token_hidden=256, mixer_layers=2, mixer_heads=4,
-                 feature_dim=384):
+    def __init__(self, action_dim, cond_dim, feature_dim, net):
+        """``net``: the sizes in ``agent.common.NET``."""
         super().__init__()
-        self.use_film = use_film
-        make = lambda: _TokenQ(action_dim, latent_dim, hidden, depth,  # noqa: E731
-                               use_film, layer_norm, residual, token_hidden,
-                               mixer_layers, mixer_heads, feature_dim)
-        self.q1 = make()
-        self.q2 = make()
+        self.q1 = _TokenQ(action_dim, cond_dim, feature_dim, net)
+        self.q2 = _TokenQ(action_dim, cond_dim, feature_dim, net)
 
-    def forward(self, feat, action, z):
-        """Evaluate both Q functions on history features; each output is [B]."""
-        return self.q1(feat, action, z), self.q2(feat, action, z)
+    def forward(self, feat, action, cond):
+        """Both Q values, each [B], of history features and actions."""
+        return self.q1(feat, action, cond), self.q2(feat, action, cond)

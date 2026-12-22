@@ -25,8 +25,8 @@ from metarl.env.config import (MIN_HARVEST_TITER, MIN_PRODUCT_TITER,
                                MAX_HEAT_LOAD, N_REACTORS, S_MAX, S_MIN)
 from metarl.env.pomdp import POMDP_MODE
 from metarl.apn.constants import KINETIC_PATH
-from metarl.agent.common import LATENT_DIM
-from metarl.training.config import SEED, USE_FILM, POLICY_DIR, LOG_DIR
+from metarl.agent.common import NET
+from metarl.training import config as cfg
 from metarl.training.arms import ARMS, ARM_ORDER
 from metarl.training.train import train_with_sources
 from metarl.training.evaluate import evaluate
@@ -38,9 +38,9 @@ def main(argv):
     """Dispatch to the requested mode; returns the process exit code."""
     mode = argv[1] if len(argv) > 1 else "all"
     print(f"plant saferl-vs-meta study ({N_REACTORS} reactors + central storage)   "
-          f"mode={mode}   seed={SEED}   policy_dir={POLICY_DIR}   "
-          f"log_dir={LOG_DIR}")
-    print(f"latent_dim={LATENT_DIM}  film={USE_FILM}  aux=task  "
+          f"mode={mode}   seed={cfg.SEED}   policy_dir={cfg.POLICY_DIR}   "
+          f"log_dir={cfg.LOG_DIR}")
+    print(f"latent_dim={NET['latent_dim']}  "
           f"pomdp={'on' if POMDP_MODE else 'off'}  "
           f"specs: harvest {MIN_HARVEST_TITER:.0f} / purity "
           f"{MIN_PRODUCT_TITER:.0f} g/L; storage {S_MIN:.0f}..{S_MAX:.0f} kg; "
@@ -64,10 +64,10 @@ def main(argv):
     elif mode == "plot_curves":
         plot_training_curves()
     elif mode == "plot_eval":
-        with open(os.path.join(LOG_DIR, "eval.json")) as f:
+        with open(os.path.join(cfg.LOG_DIR, "eval.json")) as f:
             results = json.load(f)
         tiers = {}
-        summary_path = os.path.join(LOG_DIR, "eval_summary.json")
+        summary_path = os.path.join(cfg.LOG_DIR, "eval_summary.json")
         if os.path.exists(summary_path):
             with open(summary_path) as f:
                 tiers = json.load(f).get("tiers", {})

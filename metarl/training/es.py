@@ -20,13 +20,11 @@ import numpy as np
 import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import (META_ES_SUBSPACE, META_ES_SIGMA,
-                                    META_ES_LR, META_ES_DECAY, META_ES_PAIRS,
-                                    META_ES_SCENARIOS, META_ES_NOMINAL_KEEP,
-                                    SEED)
+from metarl.training import config as cfg
 from metarl.training.heldout import violation_price
 from metarl.training.rollouts import (_start_episode, _advance,
-                                      _episode_metrics, resume, snapshot)
+                                      _episode_metrics, mean_z, resume,
+                                      snapshot)
 from metarl.training.tasks import as_fault_schedule
 
 _SUBSPACES = {}
@@ -77,7 +75,7 @@ def perturbations(seeds, m):
                      for s in seeds]).astype(np.float32)
 
 
-def branch_scores(env, agent, task, schedule, films, index=0, z_mode="mean"):
+def branch_scores(env, agent, task, schedule, films, index=0):
     """One scenario's score under several FiLM weight vectors.
 
     The episode runs undisturbed with the agent's own weights up to the
@@ -93,24 +91,22 @@ def branch_scores(env, agent, task, schedule, films, index=0, z_mode="mean"):
              else env.max_steps // 2)
     price = violation_price()
     base = get_film(agent)
-    prev_mode = agent.z_mode
     try:
-        agent.z_mode = z_mode
-        ep = _start_episode(env, agent, task, None)
-        _advance(env, agent, ep, stop_at=first)
-        snap = snapshot(env, agent, ep)
-        out = []
-        for flat in films:
-            set_film(agent, flat)
-            b_env, b_ep = resume(agent, snap, sched)
-            _advance(b_env, agent, b_ep)
-            m = _episode_metrics(b_env, agent, b_ep)
-            out.append(float(m["on_spec_ethanol"])
-                       - price * float(m["violations"]))
-        return out
+        with mean_z(agent):
+            ep = _start_episode(env, agent, task, None)
+            _advance(env, agent, ep, stop_at=first)
+            snap = snapshot(env, agent, ep)
+            out = []
+            for flat in films:
+                set_film(agent, flat)
+                b_env, b_ep = resume(agent, snap, sched)
+                _advance(b_env, agent, b_ep)
+                m = _episode_metrics(b_env, agent, b_ep)
+                out.append(float(m["on_spec_ethanol"])
+                           - price * float(m["violations"]))
+            return out
     finally:
         set_film(agent, base)
-        agent.z_mode = prev_mode
 
 
 def pair_films(theta0, basis, u, sigma, seeds):
@@ -201,11 +197,11 @@ class FilmES:
 def start_es(agent, label):
     """The study's ES on ``agent``'s FiLM weights (META_ES_*)."""
     print(f"\n[{label}] the actor's FiLM weights now learn from paired plant "
-          f"branches: {META_ES_SCENARIOS} scenarios x {META_ES_PAIRS} pairs an "
-          f"iteration, {META_ES_SUBSPACE} directions, sigma "
-          f"{META_ES_SIGMA:g}; encoder, gate and critics held")
-    return FilmES(agent, META_ES_SUBSPACE, META_ES_SIGMA, META_ES_LR,
-                  META_ES_DECAY, META_ES_PAIRS, META_ES_SCENARIOS, SEED + 11)
+          f"branches: {cfg.META_ES_SCENARIOS} scenarios x {cfg.META_ES_PAIRS} pairs an "
+          f"iteration, {cfg.META_ES_SUBSPACE} directions, sigma "
+          f"{cfg.META_ES_SIGMA:g}; encoder, gate and critics held")
+    return FilmES(agent, cfg.META_ES_SUBSPACE, cfg.META_ES_SIGMA, cfg.META_ES_LR,
+                  cfg.META_ES_DECAY, cfg.META_ES_PAIRS, cfg.META_ES_SCENARIOS, cfg.SEED + 11)
 
 
 def es_step(es, agent, env, collector, n_tasks, workers, rng):
@@ -217,7 +213,7 @@ def es_step(es, agent, env, collector, n_tasks, workers, rng):
     draws = []
     while len(draws) < es.scenarios:
         _, task, sched, _ = collector.draw(int(rng.integers(n_tasks)))
-        if sched or rng.random() < META_ES_NOMINAL_KEEP:
+        if sched or rng.random() < cfg.META_ES_NOMINAL_KEEP:
             draws.append((task, sched))
     jobs = es.jobs(draws)
     results = workers.call(

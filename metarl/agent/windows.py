@@ -47,7 +47,7 @@ class _Batch:
     """One update's sample on the training device, with z and history features."""
     o: torch.Tensor
     a: torch.Tensor
-    r: torch.Tensor           # scaled by ret_rms and reward_scale
+    r: torch.Tensor           # scaled by ret_rms
     o2: torch.Tensor
     d: torch.Tensor
     ctx: torch.Tensor         # the true task descriptor
@@ -91,9 +91,7 @@ class WindowMixin:
         o, a, r, o2, al = rows
         K, R = r.shape
         L = lo.shape[1]
-        r = r.reshape(K, R, 1).float()
-        if self.ret_rms is not None:
-            r = r / self.ret_rms.std
+        r = r.reshape(K, R, 1).float() / self.ret_rms.std
         trans = torch.cat([o.float(), a.float(), r, al.float(), o2.float()],
                           dim=-1)
         enc = self.encoder
@@ -172,10 +170,7 @@ class WindowMixin:
                              "start does)")
         feat, feat2 = self._history_features(rows, lo, hi, o, o2, reset)
         fault_code = fault_code.float()
-        r = r.float()
-        if self.ret_rms is not None:
-            r = r / self.ret_rms.std
-        r = r * self.reward_scale
+        r = r.float() / self.ret_rms.std
         return _Batch(o=o, a=a, r=r, o2=o2, d=d, ctx=ctx_true.float(),
                       fault_code=fault_code, fault=(fault_code > 0).float(),
                       priv=priv.float(), priv2=priv2.float(), z=z, mu=mu,

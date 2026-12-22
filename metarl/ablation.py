@@ -59,7 +59,7 @@ Protocol:
     (copy ``saferl{,_best}.pth`` in to reuse one, or
     ``saferl_scratch{,_best}.pth`` to train only stage 2). Each variant then
     trains with ``metarl.training.train._train`` unchanged: the same collection, updates,
-    held-out checks, feasibility gate, fallback to the source (warm-started
+    held-out checks, violation limits, fallback to the source (warm-started
     variants) and early stopping as meta, so variants can stop after
     different numbers of iterations; summary.csv reports them. ``--budget N``
     instead runs every variant for exactly N iterations with early stopping
@@ -124,7 +124,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import EVAL_EPISODES, META_ACTOR_WARMUP_ITERS
+from metarl.training import config as cfg
 from metarl.ablation_configs import (ALL_CONFIGS, COMPONENTS, LOO_CONFIGS,
                                      REFERENCE, factorial_configs)
 from metarl.ablation_run import (_read_json, _record_path, _run_tag,
@@ -261,7 +261,7 @@ def _parse_args(argv):
                         help="run only these configs instead of the --design set")
     parser.add_argument("--seeds", nargs="+", type=int, default=DEFAULT_SEEDS,
                         help="each config is trained once per seed")
-    parser.add_argument("--eval-episodes", type=int, default=EVAL_EPISODES,
+    parser.add_argument("--eval-episodes", type=int, default=cfg.EVAL_EPISODES,
                         help="evaluation tasks per scenario")
     parser.add_argument("--budget", type=int, default=None,
                         help="train every variant for exactly this many "
@@ -281,9 +281,9 @@ def _parse_args(argv):
     parser.add_argument("--_eval-only", action="store_true",
                         help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if args.budget is not None and args.budget <= META_ACTOR_WARMUP_ITERS:
+    if args.budget is not None and args.budget <= cfg.META_ACTOR_WARMUP_ITERS:
         parser.error(f"--budget must exceed META_ACTOR_WARMUP_ITERS "
-                     f"({META_ACTOR_WARMUP_ITERS}): a warm-started actor is "
+                     f"({cfg.META_ACTOR_WARMUP_ITERS}): a warm-started actor is "
                      f"held that long before it trains")
     return args
 

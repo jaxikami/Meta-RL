@@ -79,7 +79,7 @@ def check_branched_rollouts_and_pool():
     pool = RolloutPool("saferl", 2)
     sched = [("feed_gain", 50, 1.3, 1)]
     try:
-        par = pool.run(agent, tasks, faults, onset, "mean")
+        par = pool.run(agent, tasks, faults, onset)
         far = pool.collect_async(agent, [(0, tasks[0], sched, 123)])[0].result()
     finally:
         pool.close()

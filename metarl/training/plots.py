@@ -8,8 +8,8 @@ import os
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import CONSTRAINT_NAMES, LOG_DIR, PLOT_DIR
-from metarl.training.fault_config import DISTURB_PROBES
+from metarl.training import config as cfg
+from metarl.training import fault_config as fault_cfg
 from metarl.training.arms import ARMS, ARM_ORDER
 from metarl.training.metrics import _paired_delta
 
@@ -46,8 +46,8 @@ def _pyplot(what=""):
 def _savefig(fig, stem):
     """Write ``fig`` to PLOT_DIR/<stem>.png and close it."""
     import matplotlib.pyplot as plt
-    os.makedirs(PLOT_DIR, exist_ok=True)
-    fig.savefig(os.path.join(PLOT_DIR, f"{stem}.png"), dpi=150)
+    os.makedirs(cfg.PLOT_DIR, exist_ok=True)
+    fig.savefig(os.path.join(cfg.PLOT_DIR, f"{stem}.png"), dpi=150)
     plt.close(fig)
 
 
@@ -82,7 +82,7 @@ def scenario_probe(name):
     (a step at EVAL_ONSET), "<label>_step" in the ablation's grid.
     """
     label, _, pattern = name.rpartition("_")
-    return (label if pattern in ("step", "extreme") and label in DISTURB_PROBES
+    return (label if pattern in ("step", "extreme") and label in fault_cfg.DISTURB_PROBES
             else None)
 
 
@@ -208,7 +208,7 @@ def _plot_tier_burden_pie(results, tiers):
     from matplotlib.patches import Patch
     arms = [a for a in ARM_ORDER if a in next(iter(results.values()))]
     names = list(tiers)
-    order = list(CONSTRAINT_NAMES.values())
+    order = list(cfg.CONSTRAINT_NAMES.values())
     parts = {(arm, t): np.array([sum(float(results[s][arm]
                                            ["burden_by_constraint"].get(c, 0.0))
                                      for s in tiers[t]["scenarios"])
@@ -382,7 +382,7 @@ def plot_eval(results, tiers):
         _plot_tiers(results, tiers)
         _plot_tier_burden_pie(results, tiers)
     _plot_adapt(results, tiers or {})
-    print(f"wrote figures to {PLOT_DIR}/")
+    print(f"wrote figures to {cfg.PLOT_DIR}/")
 
 
 TRAIN_CURVE_SMOOTH_ITERS = 50
@@ -411,7 +411,7 @@ def plot_training_curves():
         return
     logs = {}
     for arm in ARM_ORDER:
-        path = os.path.join(LOG_DIR, f"{ARMS[arm].label.lower()}_log.json")
+        path = os.path.join(cfg.LOG_DIR, f"{ARMS[arm].label.lower()}_log.json")
         if os.path.exists(path):
             with open(path) as f:
                 logs[arm] = json.load(f)
@@ -442,4 +442,4 @@ def plot_training_curves():
                  fontweight="bold", fontsize=12.5, color=PLOT_INK)
     fig.tight_layout(rect=(0, 0, 1, 0.95))
     _savefig(fig, "training_curves")
-    print(f"wrote {os.path.join(PLOT_DIR, 'training_curves.png')}")
+    print(f"wrote {os.path.join(cfg.PLOT_DIR, 'training_curves.png')}")

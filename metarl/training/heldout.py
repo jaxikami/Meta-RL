@@ -12,9 +12,7 @@ import numpy as np
 from metarl.env.config import PROD_REWARD_PER_ETH, VIOLATION_SPIKE
 from metarl.env.faults import (DISTURBANCE_ALIASES, DISTURBANCE_KIND_INDEX,
                                N_DISTURBANCE_KINDS)
-from metarl.training.config import (SELECT_VIOL_WEIGHT, SELECT_TAIL_FRAC,
-                                    GATE_FAULT_KINDS, HELDOUT_DISTURBANCES,
-                                    HELDOUT_DISTURB_WEIGHT)
+from metarl.training import config as cfg
 from metarl.training.rollouts import branched_rollouts
 from metarl.training.metrics import (latent_separability, gate_opening,
                                      _finite_mean)
@@ -26,10 +24,10 @@ def violation_price():
     The fixed spike of a violation at its limit over the production reward
     per unit of ethanol (2e6 at the environment's rates).
     """
-    return SELECT_VIOL_WEIGHT * VIOLATION_SPIKE / PROD_REWARD_PER_ETH
+    return cfg.SELECT_VIOL_WEIGHT * VIOLATION_SPIKE / PROD_REWARD_PER_ETH
 
 
-def tail_mean(values, frac=SELECT_TAIL_FRAC):
+def tail_mean(values, frac=cfg.SELECT_TAIL_FRAC):
     """Mean of the largest ``ceil(frac * n)`` values (at least one; 0 if empty)."""
     v = np.sort(np.asarray(values, dtype=float))
     if v.size == 0:
@@ -70,24 +68,24 @@ def branch_name(kind, magnitude):
     return f"{kind}@{magnitude:g}"
 
 
-def blended_heldout_score(env, agent, tasks, z_mode="mean", disturbed=True,
-                          pool=None, gate_skip=()):
+def blended_heldout_score(env, agent, tasks, disturbed=True, pool=None,
+                          exempt=()):
     """Held-out score blending the undisturbed set with HELDOUT_DISTURBANCES.
 
     ``violations``, ``reward``,
     ``on_spec_ethanol`` and ``score`` are the blend, ``viol_worst`` the worst
-    single episode anywhere, ``gate_violations`` / ``gate_viol_tail`` what
-    the feasibility gate reads (``gate_viol_worst`` the gated branches' worst
-    single episode, logged only), ``panel`` each branch's own numbers.
+    single episode anywhere, ``panel`` each branch's own numbers.
+    ``gate_violations`` and ``gate_viol_tail`` are compared with the
+    violation limits (SELECT_MAX_*): the undisturbed checks and those of
+    ``SELECT_FAULT_KINDS``, except the ``exempt`` ones.
     """
-    faults = tuple(HELDOUT_DISTURBANCES) if disturbed else ()
+    faults = tuple(cfg.HELDOUT_DISTURBANCES) if disturbed else ()
     onset = env.max_steps // 2
     price = violation_price()
     if pool is not None:
-        per_task = pool.run(agent, tasks, faults, onset, z_mode)
+        per_task = pool.run(agent, tasks, faults, onset)
     else:
-        per_task = [branched_rollouts(env, agent, t, faults, onset, z_mode,
-                                      index=i)
+        per_task = [branched_rollouts(env, agent, t, faults, onset, index=i)
                     for i, t in enumerate(tasks)]
     base = _score_rows([rows[0] for rows in per_task], price)
     out = dict(base)
@@ -107,8 +105,8 @@ def blended_heldout_score(env, agent, tasks, z_mode="mean", disturbed=True,
              for k in range(len(faults))]
     names = [branch_name(f[0], f[1]) for f in faults]
     gated = [base] + [p for f, name, p in zip(faults, names, panel)
-                      if f[0] in GATE_FAULT_KINDS and name not in gate_skip]
-    w = HELDOUT_DISTURB_WEIGHT
+                      if f[0] in cfg.SELECT_FAULT_KINDS and name not in exempt]
+    w = cfg.HELDOUT_DISTURB_WEIGHT
     for k in ("violations", "reward", "on_spec_ethanol", "score"):
         d = float(np.mean([p[k] for p in panel]))
         out[f"disturbed_{k}"] = d
@@ -170,5 +168,5 @@ def masked_score(ho, ref, allow):
     d = float(np.mean([
         (p if allow[_branch_fault_code(n)] else ref["panel"][n])["score"]
         for n, p in panel.items()]))
-    w = HELDOUT_DISTURB_WEIGHT
+    w = cfg.HELDOUT_DISTURB_WEIGHT
     return (1.0 - w) * ho["undisturbed_score"] + w * d

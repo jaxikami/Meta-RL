@@ -24,8 +24,9 @@ import numpy as np
 import five_reactor  # noqa: F401  (selects the layout before metarl loads)
 from metarl.training.plots import (PLOT_SURFACE, _moving_average, _pyplot,
                                    _savefig, _style_ax)
+from metarl.training import config as cfg
 from five_reactor.config import (ARM, ARM_UNAWARE, CHANGE_MEAN,
-                                 CHANGE_TRAIN_SD, LOG_DIR, SUPPORT_SD)
+                                 CHANGE_TRAIN_SD, SUPPORT_SD)
 
 ADAPTIVE = "#2a78d6"
 UNAWARE = "#2a9d5c"
@@ -39,7 +40,7 @@ ARM_LABELS = {ARM: f"{ARM} (trained with the change)",
 
 
 def _load(name):
-    path = os.path.join(LOG_DIR, name)
+    path = os.path.join(cfg.LOG_DIR, name)
     if not os.path.exists(path):
         return None
     with open(path) as f:

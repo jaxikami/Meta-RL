@@ -48,9 +48,27 @@ def _on_rollout_device(module):
     return copy.deepcopy(module).to(ROLLOUT_DEVICE)
 
 
-# Width of z. On the partly hidden plant it must also track the hidden
-# concentrations, so it is wider.
-LATENT_DIM = 16 if POMDP_MODE else 8
+# Network sizes, the same for every arm. Changing one invalidates every
+# checkpoint.
+NET = {
+    "latent_dim": 8,             # z
+    "actor_hidden": 256,
+    "critic_hidden": 1024,
+    "critic_token_hidden": 256,  # the critics' width per reactor
+    "depth": 3,                  # layers in the actor and in each critic
+    "mixer_layers": 2,           # attention between reactors in the critics
+    "mixer_heads": 4,
+    "history_hidden": 256,       # GRU over each reactor's past
+    "history_layers": 2,
+    "history_attn_dim": 64,
+    "history_attn_heads": 4,
+    "history_skip": 128,         # direct path for the current reading
+    "encoder_hidden": 128,
+    "head_hidden": 128,          # training-only heads that read z
+}
+if POMDP_MODE:
+    # z must also track the concentrations the sensors hide.
+    NET.update(latent_dim=16, encoder_hidden=256, head_hidden=256)
 LOG_STD_MIN, LOG_STD_MAX = -5.0, 2.0
 PRE_TANH_CLIP = 9.0
 LOG_ALPHA_MIN, LOG_ALPHA_MAX = -5.0, 3.0

@@ -6,7 +6,7 @@ import os
 import time
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import SEED, LOG_DIR
+from metarl.training import config as cfg
 from metarl.training.arms import (arm_paths, _build_agent,
                                   _load_preferring_best, install_shared_shield)
 from metarl.training.logs import _json_default
@@ -87,7 +87,7 @@ def evaluate_run(spec, n_episodes):
                                            scenario_groups)
     from metarl.training.eval_rows import (_scenario_rows, _aggregate_rows,
                                            _z_label)
-    seed_everything(SEED)
+    seed_everything(cfg.SEED)
     env = make_arm_env(spec)
     agent = _build_agent(env, spec)
     final_path, best_path = arm_paths(spec)
@@ -115,14 +115,14 @@ def evaluate_run(spec, n_episodes):
 def _new_record(name, spec, budget):
     """A run record without training stats or evaluation."""
     from metarl.agent.common import device
-    cfg = ALL_CONFIGS.get(name)
+    variant = ALL_CONFIGS.get(name)
     return {"config": name,
             "label": config_label(name),
-            "seed": SEED,
+            "seed": cfg.SEED,
             "arm": spec.name,
             "arm_summary": spec.summary(),
-            "components": ({c: getattr(cfg, c) for c in COMPONENTS}
-                           if cfg is not None else None),
+            "components": ({c: getattr(variant, c) for c in COMPONENTS}
+                           if variant is not None else None),
             "settings": {"budget": None if name == REFERENCE else budget,
                          "device": str(device)}}
 
@@ -138,8 +138,8 @@ def run_config(name, eval_episodes, budget, eval_only):
         eval_only: Reload the trained checkpoint and replace the evaluation.
     """
     spec = _spec_of(name)
-    path = _record_path(LOG_DIR, name)
-    log_path = os.path.join(LOG_DIR, f"{spec.label.lower()}_log.json")
+    path = _record_path(cfg.LOG_DIR, name)
+    log_path = os.path.join(cfg.LOG_DIR, f"{spec.label.lower()}_log.json")
     if eval_only and os.path.exists(path):
         record = _read_json(path)
     elif eval_only:
@@ -170,7 +170,7 @@ def run_config(name, eval_episodes, budget, eval_only):
     record["settings"]["eval_hours"] = (time.time() - t0) / 3600.0
     # Written last: an evaluation in the record marks the run complete.
     _write_json(path, record)
-    print(f"[{name} seed {SEED}] "
+    print(f"[{name} seed {cfg.SEED}] "
           + ("re-evaluated" if eval_only
              else f"trained in {record['train']['hours']:.2f} h "
                   f"({record['train']['iterations']} iterations)") + ":")

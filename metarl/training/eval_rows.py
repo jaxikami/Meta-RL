@@ -9,9 +9,8 @@ import numpy as np
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import N_REACTORS
 from metarl.env.layout import ACTION_DIM_PER_REACTOR
-from metarl.training.config import (EVAL_Z_MODE, EVAL_WORKERS,
-                                    CONSTRAINT_NAMES, DEPTH_CONSTRAINTS)
-from metarl.training.fault_config import DISTURB_PROBES
+from metarl.training import config as cfg
+from metarl.training import fault_config as fault_cfg
 from metarl.training.tasks import as_fault_schedule
 from metarl.training.rollouts import scenario_rollouts
 from metarl.training.workers import RolloutPool, gather
@@ -50,7 +49,7 @@ def _recovery_metrics(reward_traj, viol_traj, onset_outer, win=10):
 
 def _z_label(agent):
     """What a report records as an agent's z mode."""
-    return EVAL_Z_MODE if agent.use_context else "n/a (z=0)"
+    return "mean" if agent.use_context else "n/a (z=0)"
 
 
 def _fault_targets(disturbance, n):
@@ -72,7 +71,7 @@ def _pad_mean(seqs, length):
 
 def _traces(rows, targets, trace_probe):
     """Each episode's probed actuator, disturbed quantity and storage."""
-    key, _, a_idx = DISTURB_PROBES[trace_probe][:3]
+    key, _, a_idx = fault_cfg.DISTURB_PROBES[trace_probe][:3]
 
     def actuator(r, t):
         act = r["act_traj"].reshape(-1, N_REACTORS, ACTION_DIM_PER_REACTOR)
@@ -132,10 +131,10 @@ def _aggregate_rows(rows, disturbance, interval, z_label, trace_probe=None):
     mean_r = _pad_mean([r["reward_traj"] for r in rows], L)
     mean_v = _pad_mean([r["viol_traj"] for r in rows], L)
     by_c = {cid: [float(r["viol_by_constraint"].get(cid, 0)) for r in rows]
-            for cid in CONSTRAINT_NAMES}
+            for cid in cfg.CONSTRAINT_NAMES}
     burden_c = {cid: [float(r["burden_by_constraint"].get(cid, 0.0))
                       for r in rows]
-                for cid in CONSTRAINT_NAMES}
+                for cid in cfg.CONSTRAINT_NAMES}
 
     out = {
         "z_mode": z_label,
@@ -153,28 +152,28 @@ def _aggregate_rows(rows, disturbance, interval, z_label, trace_probe=None):
         "burden": float(np.mean(col("burden"))),
         "burden_std": float(np.std(col("burden"))),
         "burden_p90": float(np.percentile(col("burden"), 90)),
-        "burden_by_constraint": {CONSTRAINT_NAMES[cid]: float(np.mean(v))
+        "burden_by_constraint": {cfg.CONSTRAINT_NAMES[cid]: float(np.mean(v))
                                  for cid, v in burden_c.items()},
         "score": float(np.mean(col("score"))),
         "score_std": float(np.std(col("score"))),
         # The reward's flow-change penalty over an episode (reward units).
         "smoothing": float(np.mean(col("smoothing"))),
         "feasible_rate": float(np.mean(col("feasible"))),
-        "viol_by_constraint": {CONSTRAINT_NAMES[cid]: float(np.mean(v))
+        "viol_by_constraint": {cfg.CONSTRAINT_NAMES[cid]: float(np.mean(v))
                                for cid, v in by_c.items()},
-        "viol_by_constraint_per_ep": {CONSTRAINT_NAMES[cid]: v
+        "viol_by_constraint_per_ep": {cfg.CONSTRAINT_NAMES[cid]: v
                                       for cid, v in by_c.items()},
         # Reactor-local violation events (ids 1-5) per reactor, mean per ep.
         "viol_by_reactor": np.mean(np.asarray(
             [r["viol_by_reactor"] for r in rows], dtype=float), axis=0).tolist(),
         "viol_depth_sum_per_ep": {
-            CONSTRAINT_NAMES[cid]: [float(r["viol_depth_sum"].get(cid, 0.0))
+            cfg.CONSTRAINT_NAMES[cid]: [float(r["viol_depth_sum"].get(cid, 0.0))
                                     for r in rows]
-            for cid in DEPTH_CONSTRAINTS},
+            for cid in cfg.DEPTH_CONSTRAINTS},
         "viol_depth_max_per_ep": {
-            CONSTRAINT_NAMES[cid]: [float(r["viol_depth_max"].get(cid, 0.0))
+            cfg.CONSTRAINT_NAMES[cid]: [float(r["viol_depth_max"].get(cid, 0.0))
                                     for r in rows]
-            for cid in DEPTH_CONSTRAINTS},
+            for cid in cfg.DEPTH_CONSTRAINTS},
         "ethanol": float(np.mean(col("ethanol"))),
         "ethanol_std": float(np.std(col("ethanol"))),
         "on_spec_ethanol": float(np.mean(col("on_spec_ethanol"))),
@@ -244,7 +243,7 @@ def scenario_rows_in_process(env, agent, groups, scenarios):
     for tasks, names in groups:
         dists = [scenarios[n]["dist"] for n in names]
         out.update(_by_scenario(names, [
-            scenario_rollouts(env, agent, t, dists, EVAL_Z_MODE, index=i)
+            scenario_rollouts(env, agent, t, dists, index=i)
             for i, t in enumerate(tasks)]))
     return out
 
@@ -258,7 +257,7 @@ def _scenario_rows(envs, agents, arms, groups, scenarios):
     n_eps = sum(len(t) * len(names) for t, names in groups) * len(arms)
     t0 = time.time()
     out = None
-    if EVAL_WORKERS > 1:
+    if cfg.EVAL_WORKERS > 1:
         out = _scenario_rows_pooled(agents, arms, groups, scenarios, n_eps)
     if out is None:
         print(f"[eval] {n_eps} episodes in-process ...")
@@ -274,12 +273,12 @@ def _scenario_rows_pooled(agents, arms, groups, scenarios, n_eps):
     plan = [(arm, tasks, names) for arm in arms for tasks, names in groups]
     pool = None
     try:
-        pool = RolloutPool(None, EVAL_WORKERS)
-        print(f"[eval] {n_eps} episodes in {EVAL_WORKERS} worker "
+        pool = RolloutPool(None, cfg.EVAL_WORKERS)
+        print(f"[eval] {n_eps} episodes in {cfg.EVAL_WORKERS} worker "
               f"processes ...")
         futures = [pool.scenarios_async(
             agents[arm], tasks, [scenarios[n]["dist"] for n in names],
-            EVAL_Z_MODE, [scenario_probe(n) is not None for n in names],
+            [scenario_probe(n) is not None for n in names],
             arm=arm) for arm, tasks, names in plan]
         flat = gather([f for fs in futures for f in fs], "eval")
         per_task, k = [], 0

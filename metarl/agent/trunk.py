@@ -1,7 +1,6 @@
 """The z-conditioned (FiLM) trunk the actor and the critics share."""
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
-import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
@@ -25,48 +24,26 @@ class FiLM(nn.Module):
 
 
 class MLPTrunk(nn.Module):
-    """Hidden layers conditioned on the latent z.
+    """Residual hidden layers, each modulated by z through FiLM.
 
-    Plain: Linear -> LayerNorm -> FiLM(z) -> ReLU per layer. Residual (pre-LN,
-    SimBa / BRO): the first Linear embeds the input into a residual stream,
-    each further layer adds ``Linear(ReLU(FiLM(LayerNorm(h))))``, and a final
-    LayerNorm -> FiLM -> ReLU feeds the heads.
+    The first Linear embeds the input; each further layer adds
+    ``Linear(ReLU(FiLM(LayerNorm(h))))``; a last LayerNorm -> FiLM -> ReLU
+    feeds the heads.
     """
 
-    def __init__(self, in_dim, hidden, depth, latent_dim, use_film=True,
-                 layer_norm=True, residual=False):
+    def __init__(self, in_dim, hidden, depth, latent_dim):
         super().__init__()
-        if depth < 1:
-            raise ValueError(f"depth must be >= 1, got {depth}")
-        self.use_film = use_film
-        self.residual = bool(residual)
-        dims = [in_dim + (0 if use_film else latent_dim)] + [hidden] * depth
+        dims = [in_dim] + [hidden] * depth
         self.fcs = nn.ModuleList(nn.Linear(a, b)
                                  for a, b in zip(dims[:-1], dims[1:]))
-        self.norms = nn.ModuleList(
-            nn.LayerNorm(hidden) if layer_norm else nn.Identity()
-            for _ in range(depth))
-        self.films = (nn.ModuleList(FiLM(latent_dim, hidden)
-                                    for _ in range(depth))
-                      if use_film else None)
+        self.norms = nn.ModuleList(nn.LayerNorm(hidden) for _ in range(depth))
+        self.films = nn.ModuleList(FiLM(latent_dim, hidden)
+                                   for _ in range(depth))
 
     def forward(self, x, z):
-        if not self.use_film:
-            x = torch.cat([x, z], dim=-1)
-        if self.residual:
-            h = self.fcs[0](x)
-            for i in range(1, len(self.fcs)):
-                y = self.norms[i - 1](h)
-                if self.use_film:
-                    y = self.films[i - 1](y, z)
-                h = h + self.fcs[i](F.relu(y))
-            y = self.norms[-1](h)
-            if self.use_film:
-                y = self.films[-1](y, z)
-            return F.relu(y)
-        for i, fc in enumerate(self.fcs):
-            h = self.norms[i](fc(x))
-            if self.use_film:
-                h = self.films[i](h, z)
-            x = F.relu(h)
-        return x
+        """Features [B, hidden] of inputs x [B, in_dim] under z [B, latent_dim]."""
+        h = self.fcs[0](x)
+        for i in range(1, len(self.fcs)):
+            y = self.films[i - 1](self.norms[i - 1](h), z)
+            h = h + self.fcs[i](F.relu(y))
+        return F.relu(self.films[-1](self.norms[-1](h), z))

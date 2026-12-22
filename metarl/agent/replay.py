@@ -6,6 +6,7 @@ import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import TASK_CONTEXT_DIM
+from metarl.env.layout import PRIVILEGED_STATE_DIM
 from metarl.env.fault_tracking import N_ALARMS
 from metarl.agent.common import device
 
@@ -28,15 +29,13 @@ class _TaskRing:
 
     Logical index 0 is the oldest transition. Each transition records
     ``ep_step`` (its index within its episode), the privileged fault code
-    (0 until a fault has acted, then the first acting kind's code) and,
-    when built with ``priv_dim``, the plant's privileged state before and
-    after it, and the step's alarm vector (``env.alarms()``).
+    (0 until a fault has acted, then the first acting kind's code), the
+    plant's privileged state before and after it, and the step's alarm vector
+    (``env.alarms()``).
     """
 
-    def __init__(self, obs_dim, action_dim, capacity, initial=4096,
-                 priv_dim=0):
+    def __init__(self, obs_dim, action_dim, capacity, initial=4096):
         self.capacity = int(capacity)
-        self.priv_dim = int(priv_dim)
         self.n = 0
         self.head = 0
         self._next_ep_step = 0
@@ -50,8 +49,8 @@ class _TaskRing:
         self.done = np.empty(rows, dtype=np.float32)
         self.ctx = np.empty((rows, TASK_CONTEXT_DIM), dtype=np.float32)
         self.fault = np.empty(rows, dtype=np.float32)
-        self.priv = np.empty((rows, self.priv_dim), dtype=np.float32)
-        self.next_priv = np.empty((rows, self.priv_dim), dtype=np.float32)
+        self.priv = np.empty((rows, PRIVILEGED_STATE_DIM), dtype=np.float32)
+        self.next_priv = np.empty((rows, PRIVILEGED_STATE_DIM), dtype=np.float32)
         self.ep_step = np.empty(rows, dtype=np.int64)
         self.alarms = np.empty((rows, N_ALARMS), dtype=np.float32)
 
@@ -63,13 +62,9 @@ class _TaskRing:
         """What the encoder reads per transition: obs, act, rew, next_obs, alarms."""
         return (self.obs, self.act, self.rew, self.next_obs, self.alarms)
 
-    def append(self, obs, act, rew, next_obs, done, ctx, fault=0.0,
-               priv=None, next_priv=None, alarms=None):
+    def append(self, obs, act, rew, next_obs, done, ctx, fault, priv,
+               next_priv, alarms):
         """Write one transition, overwriting the oldest when full."""
-        if self.priv_dim and (priv is None or next_priv is None):
-            raise ValueError(f"this replay stores a {self.priv_dim}-wide "
-                             f"privileged state per transition; pass priv "
-                             f"and next_priv")
         rows = len(self.rew)
         if self.n == rows and rows < self.capacity:
             old = self._fields() + (self.ep_step,)
@@ -85,10 +80,9 @@ class _TaskRing:
         self.done[i] = done
         self.ctx[i] = ctx
         self.fault[i] = fault
-        self.alarms[i] = 0.0 if alarms is None else alarms
-        if self.priv_dim:
-            self.priv[i] = priv
-            self.next_priv[i] = next_priv
+        self.alarms[i] = alarms
+        self.priv[i] = priv
+        self.next_priv[i] = next_priv
         self.ep_step[i] = self._next_ep_step
         self._next_ep_step = 0 if done else self._next_ep_step + 1
         self.head = (i + 1) % self.capacity
@@ -110,25 +104,25 @@ class _TaskRing:
 class MultiTaskReplayBuffer:
     """Per-task replay buffer supporting RL batches and causal context windows."""
 
-    def __init__(self, obs_dim, action_dim, capacity=100000, priv_dim=0):
+    def __init__(self, obs_dim, action_dim, capacity=100000):
         self.obs_dim = obs_dim
         self.action_dim = action_dim
         self.capacity = capacity
-        self.priv_dim = int(priv_dim)
         self._tasks = {}
 
-    def add(self, task_id, obs, act_exec, reward, next_obs, done, context=None,
-            fault=False, priv=None, next_priv=None, alarms=None):
-        """Append one transition (the EXECUTED action) to a task's bucket."""
+    def add(self, task_id, obs, act_exec, reward, next_obs, done, context=0.0,
+            fault=0.0, priv=0.0, next_priv=0.0, alarms=0.0):
+        """Append one transition (the EXECUTED action) to a task's bucket.
+
+        ``context`` (the true plant parameters), ``fault`` (kind code),
+        ``priv`` / ``next_priv`` and ``alarms`` are what only training reads.
+        """
         buf = self._tasks.get(task_id)
         if buf is None:
             buf = self._tasks[task_id] = _TaskRing(
-                self.obs_dim, self.action_dim, self.capacity,
-                priv_dim=self.priv_dim)
+                self.obs_dim, self.action_dim, self.capacity)
         buf.append(obs, act_exec, reward, next_obs, 1.0 if done else 0.0,
-                   0.0 if context is None else context,
-                   max(0.0, float(fault)), priv=priv, next_priv=next_priv,
-                   alarms=alarms)
+                   context, max(0.0, float(fault)), priv, next_priv, alarms)
 
     def task_ids(self):
         return [t for t, b in self._tasks.items() if b.n > 0]

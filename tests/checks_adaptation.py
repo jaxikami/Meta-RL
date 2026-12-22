@@ -7,8 +7,7 @@ import numpy as np
 import torch
 
 from metarl.env.config import sample_task, TASK_CONTEXT_DIM
-from metarl.env.layout import (STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM,
-                               PRIV_DUALS, N_PRIV_DUALS)
+from metarl.env.layout import (STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM)
 from metarl.env.faults import DISTURBANCE_KIND_INDEX, N_DISTURBANCE_KINDS
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.common import device
@@ -17,18 +16,16 @@ from metarl.agent.pearl import PEARLAgent
 from metarl.training.rollouts import collect_rollout, rollout_deterministic
 from metarl.training.heldout import (violation_price, allowed_kinds,
                                      masked_score)
-from tests.helpers import CTX, _raises, _ctx_agent
+from tests.helpers import CTX, _raises, _ctx_agent, _faulted_rollout
 
 
-def _saved_source(d, priv_dim=PRIVILEGED_STATE_DIM):
+def _saved_source(d):
     """A 'trained' saferl-like source checkpoint with nonzero FiLM weights.
 
     Its critics read the task and privileged state like every arm's, so the
     warm start copies their FiLM weights except the latent's columns.
     """
-    src = PEARLAgent(STATE_DIM, ACTION_DIM, use_context=False,
-                     critic_task_context=True,
-                     critic_privileged_dim=priv_dim)
+    src = PEARLAgent(STATE_DIM, ACTION_DIM, use_context=False)
     src.observe_obs(np.random.default_rng(0).random((64, STATE_DIM)))
     with torch.no_grad():
         for net in (src.actor, src.critic, src.critic_target):
@@ -50,7 +47,7 @@ def check_warm_start_and_gate():
     with tempfile.TemporaryDirectory() as d:
         src, path = _saved_source(d)
         agent = _ctx_agent(adapt_gate=True)
-        agent.warm_start_from(path, decay_to_source=True)
+        agent.warm_start_from(path)
         agent.freeze_obs_norm()
         obs = torch.rand(16, STATE_DIM, device=device)
         act = torch.rand(16, ACTION_DIM, device=device) * 2 - 1
@@ -103,12 +100,10 @@ def check_warm_start_and_gate():
         assert np.allclose(raw[1.0], actor_a, atol=1e-5)
         assert np.allclose(raw[0.25], base_a + 0.25 * (actor_a - base_a), atol=1e-5)
         # Held actor, then the gated update.
-        replay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
-                                       priv_dim=PRIVILEGED_STATE_DIM)
+        replay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM)
         rng = np.random.default_rng(0)
         for _ in range(4):
-            collect_rollout(env, agent, replay, 0, sample_task(rng),
-                              disturb=True, rng=rng)
+            _faulted_rollout(env, agent, replay, rng)
         a0 = [p.detach().clone() for p in agent.actor.parameters()]
         st = agent.update(replay, meta_batch=1, batch_size=16, context_size=CTX,
                           train_actor=False)
@@ -119,7 +114,7 @@ def check_warm_start_and_gate():
         # every step, faulted or not (the detector itself is still shut),
         # leaves no floor behind, and the update trains the fault-kind head;
         # a deterministic rollout acts through the learned gate.
-        teach = _ctx_agent(adapt_gate=True, train_gate_open=True,
+        teach = _ctx_agent(adapt_gate=True,
                            fault_cls_weight=1.0, encoder_update_every=3)
         teach.warm_start_from(path)
         seen = []
@@ -131,8 +126,7 @@ def check_warm_start_and_gate():
             return out
 
         teach.select_action = spy
-        treplay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
-                                        priv_dim=PRIVILEGED_STATE_DIM)
+        treplay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM)
         for _ in range(2):
             collect_rollout(env, teach, treplay, 0, sample_task(rng),
                             schedule=[("leak", 20, 0.01, 0)])
@@ -160,7 +154,7 @@ def check_warm_start_and_gate():
         assert np.isfinite(st["actor_loss"]) and st["fault_cls_loss"] > 0.0
         tp = os.path.join(d, "open_gate.pth")
         teach.save(tp)
-        t2 = _ctx_agent(adapt_gate=True, train_gate_open=True,
+        t2 = _ctx_agent(adapt_gate=True,
                         fault_cls_weight=1.0)
         t2.load(tp)
         for t_a, t_b in zip(teach.fault_head.state_dict().values(),
@@ -179,7 +173,7 @@ def check_warm_start_and_gate():
                                     getattr(ag, net).state_dict().values()):
                     assert torch.equal(t_a.cpu(), t_b.cpu()), net
         # A different architecture is refused.
-        small = PEARLAgent(STATE_DIM, ACTION_DIM, critic_hidden=64)
+        small = PEARLAgent(STATE_DIM, ACTION_DIM, net={"critic_hidden": 64})
         with _raises(ValueError, "warm start across architectures accepted"):
             small.warm_start_from(path)
     print("  warm start and adaptation gate OK (source policy and critics for "
@@ -187,38 +181,6 @@ def check_warm_start_and_gate():
           "rollouts act through the actor, deterministic ones through the "
           "gate; fault-kind head; encoder step interval; gated checkpoints "
           "and rollout weights)")
-
-
-def check_warm_start_without_duals():
-    """A critic from before the duals were privileged warm-starts unchanged.
-
-    Its FiLM weights are copied in front of zeros for the dual channels, so
-    the warm critic gives the source's Q values whatever the duals read.
-    """
-    torch.manual_seed(5)
-    old = PRIVILEGED_STATE_DIM - N_PRIV_DUALS
-    with tempfile.TemporaryDirectory() as d:
-        src, path = _saved_source(d, priv_dim=old)
-        agent = _ctx_agent(adapt_gate=True)
-        agent.warm_start_from(path, decay_to_source=True)
-        agent.freeze_obs_norm()
-        obs = torch.rand(16, STATE_DIM, device=device)
-        act = torch.rand(16, ACTION_DIM, device=device) * 2 - 1
-        priv = torch.rand(16, PRIVILEGED_STATE_DIM, device=device)
-        ctx = torch.randn(16, TASK_CONTEXT_DIM, device=device)
-        with torch.no_grad():
-            f = agent.actor.single_step_features(obs)
-            q_src = src.critic(f, act, src._critic_cond(
-                torch.zeros(16, src._z_dim, device=device), ctx,
-                priv[:, :old]))
-            for _ in range(3):
-                priv[:, PRIV_DUALS:] = torch.rand(16, N_PRIV_DUALS) * 3
-                cond = agent._critic_cond(
-                    torch.randn(16, agent._z_dim, device=device), ctx, priv)
-                for q, q_ref in zip(agent.critic(f, act, cond), q_src):
-                    assert torch.allclose(q, q_ref, atol=1e-4), \
-                        "a dual-less critic warm-starts differently"
-    print("  warm start from a dual-less critic OK (duals' columns zero)")
 
 
 def check_z_only_actor():
@@ -231,8 +193,8 @@ def check_z_only_actor():
     env = PlantFermentationEnv(max_steps=60)
     with tempfile.TemporaryDirectory() as d:
         src, path = _saved_source(d)
-        agent = _ctx_agent(adapt_gate=True, train_gate_open=True)
-        agent.warm_start_from(path, decay_to_source=True)
+        agent = _ctx_agent(adapt_gate=True)
+        agent.warm_start_from(path)
         agent.freeze_obs_norm()
         n_free = agent.restrict_actor_to_z()
         free = {n for n, p in agent.actor.named_parameters() if p.requires_grad}
@@ -243,12 +205,10 @@ def check_z_only_actor():
                              if p.requires_grad)
         agent.actor_z_mean = True
         agent.actor_nominal_weight = 0.25
-        replay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
-                                       priv_dim=PRIVILEGED_STATE_DIM)
+        replay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM)
         rng = np.random.default_rng(1)
         for _ in range(4):
-            collect_rollout(env, agent, replay, 0, sample_task(rng),
-                            disturb=True, rng=rng)
+            _faulted_rollout(env, agent, replay, rng)
         before = {n: p.detach().clone()
                   for n, p in agent.actor.named_parameters()}
         for _ in range(3):
@@ -282,7 +242,7 @@ def check_film_decay_and_kind_gate():
     with tempfile.TemporaryDirectory() as d:
         _, path = _saved_source(d)
         agent = _ctx_agent(adapt_gate=True, fault_cls_weight=1.0)
-        agent.warm_start_from(path, decay_to_source=True)
+        agent.warm_start_from(path)
         agent.freeze_obs_norm()
         agent.restrict_actor_to_z(film_decay=1.0)
         film = [p for n, p in agent.actor.named_parameters()
@@ -342,7 +302,8 @@ def check_film_decay_and_kind_gate():
     assert allow[DISTURBANCE_KIND_INDEX["leak"]] == 1.0
     assert allow[DISTURBANCE_KIND_INDEX["toxin_spike"]] == 0.0   # mean 9 < 10
     assert allow.sum() == 1.0
-    from metarl.training.config import HELDOUT_DISTURB_WEIGHT as w
+    from metarl.training import config as cfg
+    w = cfg.HELDOUT_DISTURB_WEIGHT
     s = masked_score(checks[0], ref, allow)
     assert abs(s - ((1 - w) * 20.0 + w * (12.0 + 10.0) / 2)) < 1e-9
     print("  FiLM decay toward saferl and per-kind gate OK")
@@ -358,12 +319,13 @@ def check_film_es():
     """
     from metarl.training.es import (FilmES, branch_scores, get_film,
                                     perturbations)
-    torch.manual_seed(5)
+    # A seed whose two scores differ: they count violations, so they can tie.
+    torch.manual_seed(6)
     env = PlantFermentationEnv(max_steps=60)
     with tempfile.TemporaryDirectory() as d:
         _, path = _saved_source(d)
         agent = _ctx_agent(adapt_gate=True, fault_cls_weight=1.0)
-        agent.warm_start_from(path, decay_to_source=True)
+        agent.warm_start_from(path)
         agent.freeze_obs_norm()
         agent.gate_override = 1.0
         task = sample_task(np.random.default_rng(4))
@@ -394,7 +356,6 @@ def check_film_es():
 
 
 CHECKS = (check_warm_start_and_gate,
-          check_warm_start_without_duals,
           check_z_only_actor,
           check_film_decay_and_kind_gate,
           check_film_es,)

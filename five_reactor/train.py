@@ -37,15 +37,7 @@ from metarl.training.arms import _build_agent, arm_paths
 from metarl.training.collect import (Collector, Workers, collect_and_update,
                                      open_workers, run_updates)
 from metarl.training.selection import early_stopper
-from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
-                                    COLLECT_IN_WORKERS, HELDOUT_EVAL_EVERY,
-                                    HELDOUT_EVAL_TASKS, HELDOUT_TASK_SEED,
-                                    HELDOUT_Z_MODE, KL_ANNEAL_ITERS,
-                                    META_BATCH, META_COLLECT_EPISODES_PER_ITER,
-                                    META_ITERATIONS, META_KL_LAMBDA,
-                                    N_TRAIN_TASKS, POLICY_DIR, SEED,
-                                    SCRATCH_MIN_ITERS, SELECT_SMOOTH_CHECKS,
-                                    WARMUP_EPISODES_PER_TASK)
+from metarl.training import config as cfg
 from metarl.training.early_stopping import time_budget_stop
 from metarl.training.heldout import _score_rows, violation_price
 from metarl.training.logs import _write_log
@@ -118,10 +110,9 @@ def heldout_check(env, agent, tasks, pool=None, magnitudes=HELDOUT_MAGNITUDES):
     faults = tuple((CHANGE_KIND, m, None) for m in magnitudes)
     onset = change_onset(env.max_steps)
     if pool is not None:
-        per_task = pool.run(agent, tasks, faults, onset, HELDOUT_Z_MODE)
+        per_task = pool.run(agent, tasks, faults, onset)
     else:
-        per_task = [branched_rollouts(env, agent, t, faults, onset,
-                                      HELDOUT_Z_MODE, index=i)
+        per_task = [branched_rollouts(env, agent, t, faults, onset, index=i)
                     for i, t in enumerate(tasks)]
     price = violation_price()
     branches = [[rows[k + 1] for rows in per_task]
@@ -191,21 +182,20 @@ def train(iterations=None, arm=ARM):
     spec = SPECS[arm]
     knows = KNOWS_CHANGE[arm]
     magnitudes = heldout_magnitudes(arm)
-    n_iters = META_ITERATIONS if iterations is None else int(iterations)
-    seed_everything(SEED)
+    n_iters = cfg.META_ITERATIONS if iterations is None else int(iterations)
+    seed_everything(cfg.SEED)
     env = make_arm_env(spec)
     agent = _build_agent(env, spec, train_apn_if_missing=True)
-    agent.enable_refiner(APN_REFINE_EVERY, APN_REFINE_EPISODES, seed=SEED)
+    agent.enable_refiner(cfg.APN_REFINE_EVERY, cfg.APN_REFINE_EPISODES, seed=cfg.SEED)
     if agent.aux is not None and AUX_DRAW_WEIGHT != 1.0:
         agent.set_aux_target_weight(CTX_DOWNSTREAM, AUX_DRAW_WEIGHT)
-    replay = MultiTaskReplayBuffer(env.stateDim, env.actionDim,
-                                   priv_dim=agent.critic_privileged_dim)
-    task_rng = np.random.default_rng(SEED + 2)
-    heldout = (make_task_pool(HELDOUT_EVAL_TASKS, seed=HELDOUT_TASK_SEED)
+    replay = MultiTaskReplayBuffer(env.stateDim, env.actionDim)
+    task_rng = np.random.default_rng(cfg.SEED + 2)
+    heldout = (make_task_pool(cfg.HELDOUT_EVAL_TASKS, seed=cfg.HELDOUT_TASK_SEED)
                + make_corner_tasks())
 
-    print_header(spec, env, agent, N_TRAIN_TASKS,
-                  META_COLLECT_EPISODES_PER_ITER)
+    print_header(spec, env, agent, cfg.N_TRAIN_TASKS,
+                  cfg.META_COLLECT_EPISODES_PER_ITER)
     if knows:
         print(f"  known change: {CHANGE_KIND} x m at hour "
               f"{change_onset(env.max_steps)}, m ~ N({CHANGE_MEAN}, "
@@ -221,18 +211,18 @@ def train(iterations=None, arm=ARM):
     workers = open_workers(spec)
     collector = _ChangeCollector(env, agent, replay, spec,
                                  lambda tid: sample_task(task_rng), None,
-                                 np.random.default_rng(SEED + 1),
-                                 workers if COLLECT_IN_WORKERS else None)
+                                 np.random.default_rng(cfg.SEED + 1),
+                                 workers if cfg.COLLECT_IN_WORKERS else None)
     collector.knows_change = knows
     pool = Workers(workers, collector)
     collector.finish(collector.start(
-        [t for t in range(N_TRAIN_TASKS) for _ in range(WARMUP_EPISODES_PER_TASK)]))
+        [t for t in range(cfg.N_TRAIN_TASKS) for _ in range(cfg.WARMUP_EPISODES_PER_TASK)]))
     stopper = early_stopper(SELECT_MAX_VIOL, SELECT_MAX_WORST_VIOL,
                             EARLY_STOP_PATIENCE)
     best = Selection()
     # Selection and early stopping read the mean score of the last checks
     # (the parent study's SELECT_SMOOTH_CHECKS).
-    recent = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
+    recent = deque(maxlen=max(1, cfg.SELECT_SMOOTH_CHECKS))
     final_path, best_path = arm_paths(spec)
     reward_hist, viol_hist = [], []
     ho = {"violations": float("nan"), "viol_worst": float("nan"),
@@ -240,18 +230,18 @@ def train(iterations=None, arm=ARM):
 
     pbar = _trange(1, n_iters + 1)
     for it in pbar:
-        agent.kl_lambda = META_KL_LAMBDA * min(1.0, it / KL_ANNEAL_ITERS)
+        agent.kl_lambda = cfg.META_KL_LAMBDA * min(1.0, it / cfg.KL_ANNEAL_ITERS)
         episodes, stats = collect_and_update(
-            collector, [int(np.random.randint(N_TRAIN_TASKS))
-                        for _ in range(META_COLLECT_EPISODES_PER_ITER)],
-            lambda: run_updates(agent, replay, META_BATCH))
+            collector, [int(np.random.randint(cfg.N_TRAIN_TASKS))
+                        for _ in range(cfg.META_COLLECT_EPISODES_PER_ITER)],
+            lambda: run_updates(agent, replay, cfg.META_BATCH))
         reward_hist += [r for r, _ in episodes]
         viol_hist += [v for _, v in episodes]
         avg_r = float(np.mean(reward_hist[-50:]))
         avg_v = float(np.mean(viol_hist[-50:]))
 
         stop, reason = False, ""
-        if it == 1 or it % HELDOUT_EVAL_EVERY == 0:
+        if it == 1 or it % cfg.HELDOUT_EVAL_EVERY == 0:
             def check(p=None):
                 return heldout_check(env, agent, heldout, p, magnitudes)
             ho = pool.call("held-out", check, check)
@@ -263,14 +253,14 @@ def train(iterations=None, arm=ARM):
             ho_sel = dict(ho, score=float(np.mean(recent)))
             log["heldout_score_smoothed"].append(ho_sel["score"])
             if best.consider(ho_sel, it):
-                os.makedirs(POLICY_DIR, exist_ok=True)
+                os.makedirs(cfg.POLICY_DIR, exist_ok=True)
                 agent.save(best_path)
             if stopper is not None:
                 stop, reason = stopper.should_stop(
                     it, ho["reward"], ho["violations"], ho["viol_worst"],
                     ho_sel["score"])
                 # The parent study's floor for an arm trained from scratch.
-                if (stop and it < SCRATCH_MIN_ITERS
+                if (stop and it < cfg.SCRATCH_MIN_ITERS
                         and reason.startswith("plateaued")):
                     stop = False
         if not stop:
@@ -292,7 +282,7 @@ def train(iterations=None, arm=ARM):
                     post["Pat"] = stopper.patience_bar()
                 pbar.set_postfix(post)
         if it % 100 == 0:
-            os.makedirs(POLICY_DIR, exist_ok=True)
+            os.makedirs(cfg.POLICY_DIR, exist_ok=True)
             agent.save(final_path)
             _write_log(log, spec.label)
         if stop:
@@ -301,7 +291,7 @@ def train(iterations=None, arm=ARM):
             break
 
     pool.close()
-    os.makedirs(POLICY_DIR, exist_ok=True)
+    os.makedirs(cfg.POLICY_DIR, exist_ok=True)
     agent.save(final_path)
     log["selected_iter"] = best.iteration
     log["selected_feasible"] = best.feasible

@@ -6,26 +6,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.agent.common import LATENT_DIM, MU_CLAMP
-
-
-def _encoder_inputs(context, obs_dim, obs_norm, delta_norm):
-    """Normalise flattened transitions the way the context encoder reads them.
-
-    With ``delta_norm`` each transition is read as (obs, action, reward,
-    next_obs - obs), the change standardised on its own scale: the flow
-    latents live in those changes (a 0.15%/h leak moves a reactor's mass
-    channel by ~1/50 of its spread per control step).
-    """
-    d = obs_dim
-    if delta_norm is not None:
-        obs, obs2 = context[:, :d], context[:, -d:]
-        return torch.cat([obs_norm(obs) if obs_norm is not None else obs,
-                          context[:, d:-d], delta_norm(obs2 - obs)], dim=-1)
-    if obs_norm is not None:
-        return torch.cat([obs_norm(context[:, :d]), context[:, d:-d],
-                          obs_norm(context[:, -d:])], dim=-1)
-    return context
+from metarl.agent.common import MU_CLAMP
 
 
 class RecurrentContextEncoder(nn.Module):
@@ -36,30 +17,32 @@ class RecurrentContextEncoder(nn.Module):
     the posterior is the N(0, I) prior.
     """
 
-    def __init__(self, transition_dim, latent_dim=LATENT_DIM, hidden=256,
-                 obs_dim=None, obs_norm=None, layer_norm=False,
-                 delta_norm=None):
+    def __init__(self, transition_dim, latent_dim, hidden, obs_dim, obs_norm,
+                 delta_norm):
+        """``delta_norm`` is None for an agent that never runs its encoder."""
         super().__init__()
-        if (obs_norm is not None or delta_norm is not None) and obs_dim is None:
-            raise ValueError("obs_norm / delta_norm need obs_dim to find the "
-                             "observations")
         self.latent_dim = latent_dim
         self.hidden = int(hidden)
         self.obs_dim = obs_dim
         self.obs_norm = obs_norm
         self.delta_norm = delta_norm
-        layers = [nn.Linear(transition_dim, self.hidden)]
-        if layer_norm:
-            layers.append(nn.LayerNorm(self.hidden))
-        layers.append(nn.ReLU())
-        self.embed = nn.Sequential(*layers)
+        self.embed = nn.Sequential(nn.Linear(transition_dim, self.hidden),
+                                   nn.LayerNorm(self.hidden), nn.ReLU())
         self.cell = nn.GRUCell(self.hidden, self.hidden)
         self.head = nn.Linear(self.hidden, 2 * latent_dim)
 
     def embed_inputs(self, context):
-        """Normalised, embedded transitions, shape [N, hidden]."""
-        return self.embed(_encoder_inputs(context, self.obs_dim,
-                                          self.obs_norm, self.delta_norm))
+        """Embedded transitions [N, hidden].
+
+        A transition (obs, action, reward, alarms, next obs) is read with the
+        next observation replaced by the change, on a scale of its own: leaks
+        and pump errors show in small changes.
+        """
+        d = self.obs_dim
+        obs, next_obs = context[:, :d], context[:, -d:]
+        return self.embed(torch.cat(
+            [self.obs_norm(obs), context[:, d:-d],
+             self.delta_norm(next_obs - obs)], dim=-1))
 
     def step(self, context, h):
         """Fold transitions [B, transition_dim] into GRU states [B, hidden]."""

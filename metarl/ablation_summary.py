@@ -9,14 +9,14 @@ import os
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import CONSTRAINT_NAMES, DEPTH_CONSTRAINTS
+from metarl.training import config as cfg
 from metarl.training.metrics import _paired_delta, _verdict_sign
 from metarl.ablation_plots import CURVE_KEYS, plot_curves, plot_final
 from metarl.ablation_configs import ALL_CONFIGS, REFERENCE, config_label
 from metarl.ablation_run import _read_json
 
 
-DEPTH_NAMES = tuple(CONSTRAINT_NAMES[c] for c in DEPTH_CONSTRAINTS)
+DEPTH_NAMES = tuple(cfg.CONSTRAINT_NAMES[c] for c in cfg.DEPTH_CONSTRAINTS)
 SCENARIO_METRICS = ("burden", "score", "violations", "episodes_violated_pct",
                     "on_spec_ethanol", "mean_titer", "lot_pass_rate",
                     "peak_violation_pct")

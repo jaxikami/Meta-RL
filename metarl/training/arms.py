@@ -4,31 +4,9 @@
 import os
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.env.layout import PRIVILEGED_STATE_DIM
 from metarl.agent.common import device
 from metarl.agent.pearl import PEARLAgent
-from metarl.training.config import (APN_DATA_WORKERS, APN_PENALTY_WEIGHT,
-                                    APN_SAFETY_GRAD_WEIGHT, APN_ADAPTATION,
-                                    SEED, NORMALIZE_REWARDS, REWARD_SCALE,
-                                    USE_FILM, AUX_WEIGHT, AUX_SAMPLE_FRAC,
-                                    META_AUX_STATE_TARGETS, NET_ACTOR_HIDDEN,
-                                    NET_CRITIC_HIDDEN, NET_CRITIC_TOKEN_HIDDEN,
-                                    NET_MIXER_LAYERS, NET_MIXER_HEADS,
-                                    NET_HISTORY_HIDDEN, NET_HISTORY_LAYERS,
-                                    NET_HISTORY_ATTN_DIM,
-                                    NET_HISTORY_ATTN_HEADS, NET_HISTORY_SKIP,
-                                    NET_DEPTH, NET_LAYER_NORM, NET_RESIDUAL,
-                                    NET_OBS_NORM, NET_ENCODER_LAYER_NORM,
-                                    NET_ENCODER_HIDDEN, NET_WEIGHT_DECAY,
-                                    NET_HEAD_HIDDEN, POLICY_DIR, ALPHA_MIN,
-                                    META_KL_LAMBDA, META_ENCODER_LR,
-                                    GATE_LOSS_WEIGHT, GATE_SHARPNESS,
-                                    GATE_INIT_BIAS, META_EXPLORE_NOISE_BETA,
-                                    META_TRAIN_GATE_OPEN,
-                                    META_FAULT_CLS_WEIGHT,
-                                    META_ENCODER_UPDATE_EVERY,
-                                    META_CRITIC_DETACH_Z, EVAL_CHECKPOINT,
-                                    EVAL_SHARED_SHIELD)
+from metarl.training import config as cfg
 
 
 class ArmSpec:
@@ -118,8 +96,8 @@ CONTRASTS = (
 def arm_paths(arm):
     """Checkpoint paths (final, best) for one arm."""
     name = arm.name if isinstance(arm, ArmSpec) else arm
-    return (os.path.join(POLICY_DIR, f"{name}.pth"),
-            os.path.join(POLICY_DIR, f"{name}_best.pth"))
+    return (os.path.join(cfg.POLICY_DIR, f"{name}.pth"),
+            os.path.join(cfg.POLICY_DIR, f"{name}_best.pth"))
 
 
 META_PATH, BEST_META_PATH = arm_paths("meta")
@@ -159,8 +137,8 @@ def _train_kinetic():
         with np.load(DATA_PATH) as data:
             current = "drain" in data.files
     if not current:
-        generate(seed=SEED, workers=APN_DATA_WORKERS or None)
-    run_pretraining(seed=SEED)
+        generate(seed=cfg.SEED, workers=cfg.APN_DATA_WORKERS or None)
+    run_pretraining(seed=cfg.SEED)
 
 
 def _load_apn_for(spec, train_if_missing=False, quiet=False):
@@ -193,51 +171,27 @@ def _build_agent(env, arm, train_apn_if_missing=False, quiet=False):
     spec = get_arm(arm)
     apn = _load_apn_for(spec, train_if_missing=train_apn_if_missing,
                         quiet=quiet)
-    kwargs = dict(reward_scale=REWARD_SCALE, normalize_rewards=NORMALIZE_REWARDS,
-                  alpha_min=ALPHA_MIN,
-                  use_film=USE_FILM, use_safeguard=spec.action_mask,
-                  apn=apn, apn_penalty_weight=APN_PENALTY_WEIGHT,
-                  apn_safety_grad_weight=APN_SAFETY_GRAD_WEIGHT,
-                  apn_adaptation=APN_ADAPTATION,
-                  apn_hard_project=spec.apn,
-                  actor_hidden=NET_ACTOR_HIDDEN, critic_hidden=NET_CRITIC_HIDDEN,
-                  critic_token_hidden=NET_CRITIC_TOKEN_HIDDEN,
-                  mixer_layers=NET_MIXER_LAYERS, mixer_heads=NET_MIXER_HEADS,
-                  net_depth=NET_DEPTH, layer_norm=NET_LAYER_NORM,
-                  residual=NET_RESIDUAL, obs_norm=NET_OBS_NORM,
-                  encoder_layer_norm=NET_ENCODER_LAYER_NORM,
-                  encoder_hidden=NET_ENCODER_HIDDEN,
-                  weight_decay=NET_WEIGHT_DECAY,
-                  history_hidden=NET_HISTORY_HIDDEN,
-                  history_layers=NET_HISTORY_LAYERS,
-                  history_attn_dim=NET_HISTORY_ATTN_DIM,
-                  history_attn_heads=NET_HISTORY_ATTN_HEADS,
-                  history_skip=NET_HISTORY_SKIP,
-                  head_hidden=NET_HEAD_HIDDEN,
-                  # Every arm's critics read the task descriptor and the
-                  # plant's privileged state (training only), so they are
-                  # the same networks in every arm.
-                  critic_task_context=True,
-                  critic_privileged_dim=PRIVILEGED_STATE_DIM,
-                  pomdp=getattr(env, "pomdp", False))
+    kwargs = dict(use_context=spec.use_context, use_mask=spec.action_mask,
+                  apn=apn, pomdp=env.pomdp,
+                  lr=cfg.LEARNING_RATE, weight_decay=cfg.WEIGHT_DECAY,
+                  gamma=cfg.GAMMA, tau=cfg.TAU, alpha_min=cfg.ALPHA_MIN,
+                  apn_penalty_weight=cfg.APN_PENALTY_WEIGHT,
+                  apn_safety_grad_weight=cfg.APN_SAFETY_GRAD_WEIGHT)
     if spec.use_context:
-        kwargs.update(kl_lambda=META_KL_LAMBDA, encoder_lr=META_ENCODER_LR,
-                      aux_weight=AUX_WEIGHT,
-                      aux_sample_frac=AUX_SAMPLE_FRAC,
+        kwargs.update(encoder_lr=cfg.META_ENCODER_LR,
+                      kl_lambda=cfg.META_KL_LAMBDA,
+                      aux_weight=cfg.AUX_WEIGHT,
+                      aux_sample_frac=cfg.AUX_SAMPLE_FRAC,
+                      aux_state_targets=cfg.META_AUX_STATE_TARGETS,
+                      explore_noise_beta=cfg.META_EXPLORE_NOISE_BETA,
                       adapt_gate=arm_gated(spec),
-                      gate_weight=GATE_LOSS_WEIGHT,
-                      gate_sharpness=GATE_SHARPNESS,
-                      gate_init_bias=GATE_INIT_BIAS,
-                      explore_noise_beta=META_EXPLORE_NOISE_BETA,
-                      aux_state_targets=META_AUX_STATE_TARGETS,
-                      fault_cls_weight=(META_FAULT_CLS_WEIGHT if spec.multitask
-                                        else 0.0),
-                      train_gate_open=META_TRAIN_GATE_OPEN,
-                      encoder_update_every=(META_ENCODER_UPDATE_EVERY
-                                            if spec.multitask else 1),
-                      critic_detach_z=META_CRITIC_DETACH_Z)
-    return PEARLAgent(env.stateDim, env.actionDim,
-                      use_context=spec.use_context, **kwargs)
+                      gate_weight=cfg.GATE_LOSS_WEIGHT,
+                      gate_sharpness=cfg.GATE_SHARPNESS,
+                      gate_init_bias=cfg.GATE_INIT_BIAS)
+        if spec.multitask:
+            kwargs.update(fault_cls_weight=cfg.META_FAULT_CLS_WEIGHT,
+                          encoder_update_every=cfg.META_ENCODER_UPDATE_EVERY)
+    return PEARLAgent(env.stateDim, env.actionDim, **kwargs)
 
 
 def arm_gated(arm):
@@ -253,7 +207,7 @@ def arm_gated(arm):
 
 def _load_preferring_best(agent, best_path, final_path, label, strict=False):
     """Load the ``EVAL_CHECKPOINT`` checkpoint if present, else the other one."""
-    order = ((best_path, final_path) if EVAL_CHECKPOINT == "best"
+    order = ((best_path, final_path) if cfg.EVAL_CHECKPOINT == "best"
              else (final_path, best_path))
     for p in order:
         if os.path.exists(p):
@@ -285,12 +239,12 @@ def install_shared_shield(agent, spec):
     Raises:
         SystemExit: If the source arm has no checkpoint with a KineticNet.
     """
-    src = EVAL_SHARED_SHIELD
+    src = cfg.EVAL_SHARED_SHIELD
     if (src is None or agent.kinetic is None
             or spec.name in [src] + warm_sources(src)):
         return None
     final_path, best_path = arm_paths(src)
-    order = ((best_path, final_path) if EVAL_CHECKPOINT == "best"
+    order = ((best_path, final_path) if cfg.EVAL_CHECKPOINT == "best"
              else (final_path, best_path))
     path = next((p for p in order if os.path.exists(p)), None)
     if path is None:

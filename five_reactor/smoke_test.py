@@ -46,7 +46,7 @@ from metarl.env.config import (CTX_DOWNSTREAM, MAX_HEAT_LOAD, N_REACTORS,  # noq
                                sample_task)
 from metarl.env.layout import (ACTION_DIM, REACTOR_OBS_DIM, STATE_DIM,  # noqa: E402
                                apply_stage_mask_np, stage_mask_np)
-from metarl.training.config import LOG_DIR, PLOT_DIR, POLICY_DIR  # noqa: E402
+from metarl.training import config as cfg  # noqa: E402
 from metarl.training.rollouts import rollout_deterministic  # noqa: E402
 from metarl.training.tasks import apply_fault_schedule, make_env  # noqa: E402
 
@@ -122,15 +122,13 @@ def check_change():
 
 def _tiny_training():
     import five_reactor.train as T
-    from metarl.training import collect
     for k, v in dict(N_TRAIN_TASKS=1, WARMUP_EPISODES_PER_TASK=1,
                      META_COLLECT_EPISODES_PER_ITER=1, UPDATES_PER_ITER=1,
                      MIN_BUFFER=8, BATCH_SIZE=16, META_BATCH=1,
                      HELDOUT_EVAL_TASKS=1, HELDOUT_EVAL_EVERY=2,
                      COLLECT_IN_WORKERS=False).items():
-        for mod in (T, collect):
-            if hasattr(mod, k):
-                setattr(mod, k, v)
+        assert hasattr(cfg, k), k
+        setattr(cfg, k, v)
     T.make_corner_tasks = lambda: []
     T.open_workers = lambda spec: None
     import json
@@ -154,9 +152,9 @@ def _tiny_training():
     assert any(k and s for k, s in seen) and all(not s for k, s in seen if not k)
     for arm in (ARM, ARM_UNAWARE):
         for f in (f"{arm}.pth", f"{arm}_best.pth"):
-            assert os.path.exists(os.path.join(POLICY_DIR, f)), f
-        assert os.path.exists(os.path.join(PLOT_DIR, f"training_curves_{arm}.png"))
-        with open(os.path.join(LOG_DIR, f"{arm}_log.json")) as f:
+            assert os.path.exists(os.path.join(cfg.POLICY_DIR, f)), f
+        assert os.path.exists(os.path.join(cfg.PLOT_DIR, f"training_curves_{arm}.png"))
+        with open(os.path.join(cfg.LOG_DIR, f"{arm}_log.json")) as f:
             log = json.load(f)
         assert log["change"]["in_training"] == (arm == ARM)
         assert log["change"]["heldout"] == (list(HELDOUT_MAGNITUDES)
@@ -210,7 +208,7 @@ def check_evaluation(agent):
     for (name, m, frozen), row in zip(names, rows):
         if frozen:
             continue
-        ref = rollout_deterministic(env, agent, task, "mean",
+        ref = rollout_deterministic(env, agent, task,
                                     None if m == 1.0 else change_schedule(m))
         assert np.isclose(ref["score"], row["score"]) and ref["violations"] == row["violations"], name
     z0 = seen["fixed"][0]
@@ -224,19 +222,19 @@ def check_evaluation(agent):
                for sc in ("unchanged", *E.SCENARIOS))
     from five_reactor.config import ARM, ARM_UNAWARE
     summary = {"arms": {ARM: summary, ARM_UNAWARE: summary}, "compare": comp}
-    os.makedirs(LOG_DIR, exist_ok=True)
+    os.makedirs(cfg.LOG_DIR, exist_ok=True)
     import json
     from metarl.training.logs import _json_default
-    with open(os.path.join(LOG_DIR, "eval.json"), "w") as f:
+    with open(os.path.join(cfg.LOG_DIR, "eval.json"), "w") as f:
         json.dump({"branches": [list(b) for b in names], "draws": [draw, draw],
                    "rows": {ARM: [rows, rows], ARM_UNAWARE: [rows, rows]}},
                   f, default=_json_default)
-    with open(os.path.join(LOG_DIR, "eval_summary.json"), "w") as f:
+    with open(os.path.join(cfg.LOG_DIR, "eval_summary.json"), "w") as f:
         json.dump(summary, f, default=_json_default)
     from five_reactor.plots import plot_eval
     plot_eval()
     for stem in ("change_response", "change_inference"):
-        assert os.path.exists(os.path.join(PLOT_DIR, f"{stem}.png")), stem
+        assert os.path.exists(os.path.join(cfg.PLOT_DIR, f"{stem}.png")), stem
     # evaluate() end to end: both arms' checkpoints, one task, in-process.
     E.EVAL_WORKERS = 1
     out = E.evaluate(n=1)

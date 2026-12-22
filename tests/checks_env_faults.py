@@ -13,10 +13,8 @@ from metarl.env.faults import (VALID_DISTURBANCES, DISTURBANCE_KIND_INDEX,
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.env.fault_tracking import ALARM_IDS
 from metarl.env.disturbances import EVAL_DISTURBANCES, FAULT_PATTERNS
-from metarl.training.fault_config import (META_DISTURB_KINDS,
-                                          META_DISTURB_MAG_RANGES,
-                                          META_FAULT_PATTERNS)
-from metarl.training.config import HELDOUT_DISTURBANCES
+from metarl.training import fault_config as fault_cfg
+from metarl.training import config as cfg
 from metarl.training.tasks import (make_task_pool, resolve_reactor,
                                    maybe_schedule_disturbance,
                                    pattern_schedule, apply_fault_schedule)
@@ -103,7 +101,6 @@ def _check_plant_model_mismatch(ref_info):
                                      N_MISMATCH_TERMS,
                                      calculate_rates_mismatch, flow_mismatch,
                                      integrate_rk4_mismatch, mismatch_matrix)
-    from metarl.training.fault_config import EVAL_MISMATCH
     from metarl.training.scenarios import (eval_mismatch_scenarios,
                                            scenario_groups)
     env = PlantFermentationEnv()
@@ -170,16 +167,16 @@ def _check_plant_model_mismatch(ref_info):
     assert env._mismatch is None
 
     pools = eval_mismatch_scenarios(make_task_pool(2, seed=0))
-    assert set(pools) == {f"mismatch_{k}" for k in EVAL_MISMATCH}
+    assert set(pools) == {f"mismatch_{k}" for k in fault_cfg.EVAL_MISMATCH}
     assert all(sc["tier"] == "T3" and sc["dist"] is None for sc in pools.values())
-    assert len(scenario_groups(pools)) == len(EVAL_MISMATCH)
+    assert len(scenario_groups(pools)) == len(fault_cfg.EVAL_MISMATCH)
 
     base_eth = float(ref_info["on_spec_ethanol"])
     _, base_c, info_c, _ = _run(PlantFermentationEnv(), _pol_deliberate)
     base_eth_c = float(info_c["on_spec_ethanol"])
     print("    mismatch                 open-loop viol    closed-loop viol  "
           "on-spec (open / closed)")
-    for name, spec in EVAL_MISMATCH.items():
+    for name, spec in fault_cfg.EVAL_MISMATCH.items():
         task = {**nominal_task(), "mismatch": spec}
         _, c_o, info_o, _ = _run(PlantFermentationEnv(), _pol_open_loop, task=task)
         _, c_c, info, _ = _run(PlantFermentationEnv(), _pol_deliberate, task=task)
@@ -244,19 +241,19 @@ def check_fault_targeting():
     for _ in range(3):
         obs, _, _, _ = env.step(apply_stage_mask_np(obs, _pol_deliberate(obs)))
     assert not env.fault_active()
-    assert set(VALID_DISTURBANCES) == set(META_DISTURB_KINDS)
+    assert set(VALID_DISTURBANCES) == set(fault_cfg.META_DISTURB_KINDS)
     # Meta-training draws: reactors spread over all three and plant-wide.
     reactors, patterns = set(), set()
     for _ in range(200):
         d = maybe_schedule_disturbance(env, prob=1.0, rng=rng,
-                                       patterns=META_FAULT_PATTERNS)
+                                       patterns=fault_cfg.META_FAULT_PATTERNS)
         patterns.add(d["pattern"])
         for k, o, _, r, end in d["schedule"]:
             assert (r is None) if k in PLANT_DISTURBANCES else (r is None or 0 <= r < 3)
             assert 1 <= o < env.max_steps and (end is None or end > o)
             reactors.add(r)
     assert reactors == {0, 1, 2, None}, reactors
-    assert patterns == set(META_FAULT_PATTERNS), patterns
+    assert patterns == set(fault_cfg.META_FAULT_PATTERNS), patterns
     env.clear_disturbances()
     print("  fault targeting OK (one reactor or all; a pump fault scales the "
           "task's gain; plant kinds refuse a reactor; flag latches, not on a "
@@ -266,10 +263,10 @@ def check_fault_targeting():
 def check_magnitudes_in_support():
     """Evaluation, held-out and latent-gate magnitudes lie inside training ranges."""
     for d in EVAL_DISTURBANCES.values():
-        lo, hi = META_DISTURB_MAG_RANGES[d["kind"]]
+        lo, hi = fault_cfg.META_DISTURB_MAG_RANGES[d["kind"]]
         assert lo < d["magnitude"] < hi, d
-    for kind, mag, _ in HELDOUT_DISTURBANCES:
-        lo, hi = META_DISTURB_MAG_RANGES[kind]
+    for kind, mag, _ in cfg.HELDOUT_DISTURBANCES:
+        lo, hi = fault_cfg.META_DISTURB_MAG_RANGES[kind]
         assert lo < mag < hi, (kind, mag)
     print("  magnitudes in support OK")
 

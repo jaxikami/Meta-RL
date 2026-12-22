@@ -4,19 +4,17 @@
 import numpy as np
 import torch
 
-from metarl.env.config import (N_REACTORS, nominal_task, sample_task,
-                               TASK_CONTEXT_DIM, R_MASS)
-from metarl.env.layout import (STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM,
-                               DEFAULT_MASKED_ACTION, stage_mask_np,
+from metarl.env.config import (N_REACTORS, nominal_task, TASK_CONTEXT_DIM, R_MASS)
+from metarl.env.layout import (STATE_DIM, ACTION_DIM, DEFAULT_MASKED_ACTION, stage_mask_np,
                                reactor_channel)
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.env.fault_tracking import N_ALARMS
-from metarl.agent.common import device, LATENT_DIM
+from metarl.agent.common import device, NET
 from metarl.agent.replay import MultiTaskReplayBuffer
 from metarl.agent.pearl import PEARLAgent
-from metarl.training.fault_config import META_FAULT_PATTERNS
+from metarl.training import fault_config as fault_cfg
 from metarl.training.rollouts import collect_rollout
-from tests.helpers import _raises, _ctx_agent
+from tests.helpers import _raises, _ctx_agent, _faulted_rollout
 
 
 def check_agent_shapes_and_modes():
@@ -32,7 +30,7 @@ def check_agent_shapes_and_modes():
         agent.z_mode = mode
         agent.clear_z()
         agent.update_context(obs, a, 0.1, obs)
-        assert agent.z.shape == (LATENT_DIM,)
+        assert agent.z.shape == (NET["latent_dim"],)
         if mode == "zero":
             assert torch.all(agent.z == 0)
     agent.z_mode = "mean"
@@ -41,7 +39,7 @@ def check_agent_shapes_and_modes():
     x = torch.rand(4, STATE_DIM, device=device)
     y = x.clone()
     y[:, reactor_channel(2, R_MASS)] += 0.5
-    zz = torch.zeros(4, LATENT_DIM, device=device)
+    zz = torch.zeros(4, NET["latent_dim"], device=device)
     act = lambda o: agent.actor(agent.actor.single_step_features(o), zz)[0]  # noqa: E731
     with torch.no_grad():
         d0 = (act(x) - act(y)).abs()
@@ -144,30 +142,23 @@ def check_recurrent_encoder():
     # Meta-arm training: privileged replay, task-aware critics, titer targets.
     tagent = _ctx_agent()
     assert tagent.aux.net[-1].out_features == TASK_CONTEXT_DIM + N_REACTORS
-    preplay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
-                                    priv_dim=PRIVILEGED_STATE_DIM)
+    preplay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM)
     rng = np.random.default_rng(4)
     for _ in range(3):
-        collect_rollout(env, tagent, preplay, 0, sample_task(rng),
-                          disturb=True, rng=rng, patterns=META_FAULT_PATTERNS)
+        _faulted_rollout(env, tagent, preplay, rng, fault_cfg.META_FAULT_PATTERNS)
     stats = tagent.update(preplay, meta_batch=1, batch_size=16, context_size=window)
     for k in ("critic_loss", "actor_loss", "kl", "aux_loss"):
         assert np.isfinite(stats[k]), (k, stats[k])
-    # With every other encoder loss weighted 0, only the Bellman gradient
-    # through z can move the encoder: critic_detach_z must cut it. The
-    # critics read z through a zero-initialised projection, so the first
-    # update has no z gradient and the check needs a few.
-    for detach in (False, True):
-        dagent = _ctx_agent(kl_lambda=0.0, aux_weight=0.0,
-                            critic_detach_z=detach)
-        e0 = [p.detach().clone() for p in dagent.encoder.parameters()]
-        for _ in range(3):
-            dagent.update(preplay, meta_batch=1, batch_size=16,
-                          context_size=window)
-        moved = not all(torch.equal(p0, p) for p0, p in
-                        zip(e0, dagent.encoder.parameters()))
-        assert moved != detach, f"critic_detach_z={detach}: encoder moved={moved}"
-    # A context-free arm (saferl) stores no privileged state and still updates.
+    # With every other encoder loss weighted 0, nothing may move the encoder:
+    # the critics' loss must not reach it. (Their z weights start at zero, so
+    # the check needs a few updates.)
+    dagent = _ctx_agent(kl_lambda=0.0, aux_weight=0.0)
+    e0 = [p.detach().clone() for p in dagent.encoder.parameters()]
+    for _ in range(3):
+        dagent.update(preplay, meta_batch=1, batch_size=16, context_size=window)
+    assert all(torch.equal(p0, p) for p0, p in
+               zip(e0, dagent.encoder.parameters())), "the critics moved the encoder"
+    # An agent without z (saferl) updates too.
     sagent = PEARLAgent(STATE_DIM, ACTION_DIM, use_context=False)
     sreplay = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM)
     collect_rollout(env, sagent, sreplay, 0, nominal_task())

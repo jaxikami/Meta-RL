@@ -10,7 +10,8 @@ from metarl.env.config import N_REACTORS, nominal_task
 from metarl.env.faults import DISTURBANCE_KIND_INDEX
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.env.disturbances import EVAL_DISTURBANCES
-from metarl.training.fault_config import META_DISTURB_MAG_RANGES
+from metarl.training import config as cfg
+from metarl.training import fault_config as fault_cfg
 from metarl.training.early_stopping import EarlyStopper
 from metarl.training.tasks import (make_env, make_task_pool, resolve_reactor,
                                    apply_fault_schedule)
@@ -22,7 +23,7 @@ from metarl.training import plots
 
 
 def check_selection_logic():
-    """The tail mean and the stopper's feasibility gate work."""
+    """The tail mean and the stopper's violation limits work."""
     s = EarlyStopper(min_checks=1, patience=2, max_viol=3, max_worst_viol=12)
     assert tail_mean([0, 1, 2, 3, 4, 5, 6, 7, 8, 17]) == 12.5
     assert tail_mean([5.0]) == 5.0 and tail_mean([]) == 0.0
@@ -36,7 +37,6 @@ def check_cerl_stages():
     from metarl.training import train as train_module
     from metarl.training.arms import (ARMS, ARM_ORDER, arm_paths, warm_sources,
                                       install_shared_shield)
-    from metarl.training.config import EVAL_SHARED_SHIELD
     assert ARM_ORDER == ("saferl", "meta"), ARM_ORDER
     assert warm_sources("saferl_scratch") == []
     assert warm_sources("saferl") == ["saferl_scratch"]
@@ -51,7 +51,7 @@ def check_cerl_stages():
                for k in ("lagrangian", "action_mask", "apn"))
     # Both stages refine the shield the evaluation shares (saferl's), so
     # neither looks for a saferl checkpoint to install.
-    assert EVAL_SHARED_SHIELD == "saferl"
+    assert cfg.EVAL_SHARED_SHIELD == "saferl"
 
     class _Agent:
         kinetic = object()
@@ -80,31 +80,27 @@ def check_cerl_stages():
 
 def check_training_mismatch():
     """Multi-task training plants run a mismatch; tier 3 stays beyond it."""
-    from metarl.training.fault_config import (META_MISMATCH_PROB,
-                                              META_MISMATCH_RANGES,
-                                              EVAL_MISMATCH)
     from metarl.training.tasks import draw_mismatch
     from metarl.training import train as train_module
     from metarl.training.arms import get_arm
     from metarl.env.fault_tracking import MISMATCH_LABEL
     from metarl.env.mismatch import MISMATCH_TERMS, FLOW_TERMS
-    assert set(META_MISMATCH_RANGES) == set(MISMATCH_TERMS) | set(FLOW_TERMS)
+    assert set(fault_cfg.META_MISMATCH_RANGES) == set(MISMATCH_TERMS) | set(FLOW_TERMS)
     assert set(MISMATCH_LABEL) == set(FLOW_TERMS)
-    for name, spec in EVAL_MISMATCH.items():
+    for name, spec in fault_cfg.EVAL_MISMATCH.items():
         for term, v in spec.items():
-            lo, hi = META_MISMATCH_RANGES[term]
+            lo, hi = fault_cfg.META_MISMATCH_RANGES[term]
             assert not lo <= v <= hi, f"tier 3's {name} lies in training"
     rng = np.random.default_rng(0)
     draws = [draw_mismatch(rng) for _ in range(4000)]
     hit = [d for d in draws if d]
-    assert abs(len(hit) / len(draws) - META_MISMATCH_PROB) < 0.03
-    assert all(len(d) == 1 and META_MISMATCH_RANGES[t][0] <= v
-               <= META_MISMATCH_RANGES[t][1] for d in hit for t, v in d.items())
+    assert abs(len(hit) / len(draws) - fault_cfg.META_MISMATCH_PROB) < 0.03
+    assert all(len(d) == 1 and fault_cfg.META_MISMATCH_RANGES[t][0] <= v
+               <= fault_cfg.META_MISMATCH_RANGES[t][1] for d in hit for t, v in d.items())
     # A clearly off-model flow term is labelled from the first step (the
     # gate's target); a near-nominal one and the rate terms are not.
     env = make_env()
-    from metarl.training.config import LAGRANGE_MAX
-    assert env.lagrange_max == LAGRANGE_MAX, "training envs take the dual cap"
+    assert env.lagrange_max == cfg.LAGRANGE_MAX, "training envs take the dual cap"
     task = nominal_task()
     env.set_task(task)
     env.reset()
@@ -138,16 +134,14 @@ def check_eval_tiers():
     tier 1 magnitudes lie past training, tier 2 is outside it; the tier
     summary counts."""
     from metarl.env.faults import ADDITIVE_DISTURBANCES
-    from metarl.training.fault_config import (EVAL_COMBINATIONS, EVAL_MISMATCH,
-                                              EVAL_TIERS)
     from metarl.training.scenarios import ablation_scenarios, eval_scenarios
     env = PlantFermentationEnv()
     env.set_task(nominal_task())
     tiers = eval_tier_scenarios(env.max_steps // 2, env.max_steps)
     assert set(tiers) == ({f"{k}_extreme" for k in EVAL_DISTURBANCES}
-                          | {f"combo_{c}" for c in EVAL_COMBINATIONS}), sorted(tiers)
+                          | {f"combo_{c}" for c in fault_cfg.EVAL_COMBINATIONS}), sorted(tiers)
     for label, d in EVAL_DISTURBANCES.items():
-        lo, hi = META_DISTURB_MAG_RANGES[d["kind"]]
+        lo, hi = fault_cfg.META_DISTURB_MAG_RANGES[d["kind"]]
         m = extreme_magnitude(label)
         if d["kind"] in ADDITIVE_DISTURBANCES:
             assert m > hi, (label, m)
@@ -161,7 +155,7 @@ def check_eval_tiers():
             continue
         # Training compounds two kinds stepping at one onset: every
         # combination has three kinds, two onsets, or a non-step pattern.
-        parts = EVAL_COMBINATIONS[name[len("combo_"):]]
+        parts = fault_cfg.EVAL_COMBINATIONS[name[len("combo_"):]]
         assert (len(parts) > 2 or len({p[2] for p in parts}) > 1
                 or any(p[1] != "step" for p in parts)), name
     assert resolve_reactor("leak", "rotate+1", 2) == 0
@@ -175,9 +169,9 @@ def check_eval_tiers():
     # the ablation keeps the grid.
     pool = make_task_pool(2, seed=0)
     full = eval_scenarios(pool, pool, env.max_steps // 2, env.max_steps)
-    assert set(EVAL_TIERS) == {"T1", "T2", "T3"}
-    assert {sc["tier"] for sc in full.values()} == set(EVAL_TIERS)
-    assert len(full) == 1 + len(tiers) + len(EVAL_MISMATCH), sorted(full)
+    assert set(fault_cfg.EVAL_TIERS) == {"T1", "T2", "T3"}
+    assert {sc["tier"] for sc in full.values()} == set(fault_cfg.EVAL_TIERS)
+    assert len(full) == 1 + len(tiers) + len(fault_cfg.EVAL_MISMATCH), sorted(full)
     grid = set(eval_fault_scenarios(env.max_steps // 2, env.max_steps))
     assert not grid & set(full) and "in_distribution" not in full
     assert grid <= set(ablation_scenarios(pool, pool, env.max_steps // 2,
@@ -207,7 +201,7 @@ def check_eval_tiers():
     assert np.isclose(t["wear_reduction"], 0.5), t
     # The evaluation figures render from these numbers.
     with tempfile.TemporaryDirectory() as d:
-        with mock.patch.object(plots, "PLOT_DIR", d):
+        with mock.patch.object(cfg, "PLOT_DIR", d):
             plots.plot_eval(res, tiers_out)
         drawn = sorted(os.listdir(d))
     assert drawn == ["compare_adapt.png", "compare_tier_burden_pie.png",

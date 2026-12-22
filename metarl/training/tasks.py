@@ -15,25 +15,8 @@ from metarl.env.faults import (PLANT_DISTURBANCES, DISTURBANCE_ALIASES,
                                parse_active_disturbances)
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.env.disturbances import FAULT_PATTERNS
-from metarl.training.fault_config import (META_MISMATCH_PROB,
-                                          META_MISMATCH_RANGES,
-                                          META_DISTURB_PROB,
-                                          META_DISTURB_KINDS,
-                                          META_PLANTWIDE_FRAC,
-                                          META_DISTURB_ONSET_FRAC,
-                                          META_DISTURB_MAG_RANGES,
-                                          META_DISTURB_STRATA,
-                                          META_DISTURB_TAIL_WEIGHT,
-                                          META_DRIFT_TREADS,
-                                          META_COMPOUND_PAIRS,
-                                          META_COMPOUND_PAIR_FRAC,
-                                          META_SPIKE_H, META_GRADUAL_FRAC,
-                                          META_RECURRENT_ON_H,
-                                          META_RECURRENT_OFF_H,
-                                          META_RECURRENT_MAX)
-from metarl.training.config import (HELDOUT_CORNER_TASKS, HELDOUT_CORNER_SEED,
-                                    HELDOUT_CORNER_CANDIDATES,
-                                    RESET_LAMBDAS_PER_EPISODE, LAGRANGE_MAX)
+from metarl.training import fault_config as fault_cfg
+from metarl.training import config as cfg
 
 def seed_everything(seed):
     """Seed Python, NumPy and Torch."""
@@ -56,8 +39,8 @@ def make_env(lagrangian=True):
         A ``PlantFermentationEnv``.
     """
     env = PlantFermentationEnv()
-    env.reset_lambdas_per_episode = RESET_LAMBDAS_PER_EPISODE
-    env.lagrange_max = LAGRANGE_MAX
+    env.reset_lambdas_per_episode = True
+    env.lagrange_max = cfg.LAGRANGE_MAX
     env.use_lagrangian = lagrangian
     return env
 
@@ -86,11 +69,11 @@ def corner_risk(task):
 
 def make_corner_tasks(n=None, seed=None, candidates=None):
     """Draw the most overflow-prone tasks the prior produces (rejection sampling)."""
-    n = HELDOUT_CORNER_TASKS if n is None else int(n)
+    n = cfg.HELDOUT_CORNER_TASKS if n is None else int(n)
     if n <= 0:
         return []
-    seed = HELDOUT_CORNER_SEED if seed is None else seed
-    candidates = (HELDOUT_CORNER_CANDIDATES if candidates is None
+    seed = cfg.HELDOUT_CORNER_SEED if seed is None else seed
+    candidates = (cfg.HELDOUT_CORNER_CANDIDATES if candidates is None
                   else int(candidates))
     rng = np.random.default_rng(seed)
     pool = [sample_task(rng) for _ in range(max(candidates, n))]
@@ -104,12 +87,12 @@ def draw_mismatch(rng, prob=None):
     With probability ``prob`` (META_MISMATCH_PROB), one term of
     META_MISMATCH_RANGES, uniform over its range.
     """
-    p = META_MISMATCH_PROB if prob is None else prob
+    p = fault_cfg.META_MISMATCH_PROB if prob is None else prob
     if rng.random() >= p:
         return None
-    terms = sorted(META_MISMATCH_RANGES)
+    terms = sorted(fault_cfg.META_MISMATCH_RANGES)
     term = terms[int(rng.integers(len(terms)))]
-    lo, hi = META_MISMATCH_RANGES[term]
+    lo, hi = fault_cfg.META_MISMATCH_RANGES[term]
     return {term: float(rng.uniform(lo, hi))}
 
 
@@ -202,7 +185,7 @@ def pattern_schedule(kind, magnitude, pattern, onset, reactor=None,
     """
     kind = DISTURBANCE_ALIASES.get(kind, kind)
     additive = kind in ADDITIVE_DISTURBANCES
-    n = max(1, int(META_DRIFT_TREADS if treads is None else treads))
+    n = max(1, int(fault_cfg.META_DRIFT_TREADS if treads is None else treads))
     last = int(horizon) - 1
 
     def entry(t, mag, end=None):
@@ -240,9 +223,9 @@ class MagnitudeStratifier:
     """Per-(task, kind) stratified draws over a disturbance magnitude range."""
 
     def __init__(self, n_strata=None, tail_weight=None):
-        self.n = max(1, int(META_DISTURB_STRATA if n_strata is None
+        self.n = max(1, int(fault_cfg.META_DISTURB_STRATA if n_strata is None
                             else n_strata))
-        self.tail_weight = float(META_DISTURB_TAIL_WEIGHT
+        self.tail_weight = float(fault_cfg.META_DISTURB_TAIL_WEIGHT
                                  if tail_weight is None else tail_weight)
         self._cycles = {}
 
@@ -281,7 +264,7 @@ def maybe_schedule_disturbance(env, prob=None, rng=None, task_id=None,
         ``schedule`` of (kind, onset, magnitude, reactor, end)), or None.
     """
     env.clear_disturbances()
-    p = META_DISTURB_PROB if prob is None else prob
+    p = fault_cfg.META_DISTURB_PROB if prob is None else prob
     rng = np.random.default_rng() if rng is None else rng
     if rng.random() >= p:
         return None
@@ -290,36 +273,36 @@ def maybe_schedule_disturbance(env, prob=None, rng=None, task_id=None,
     if active is None:
         active = getattr(env, "active_disturbances", None)
     if active is None:
-        active = META_DISTURB_KINDS
+        active = fault_cfg.META_DISTURB_KINDS
     candidate_kinds = parse_active_disturbances(active)
     if not candidate_kinds:
         return None
     horizon = int(env.max_steps)
 
     def draw_mag(kind):
-        lo, hi = META_DISTURB_MAG_RANGES[kind]
+        lo, hi = fault_cfg.META_DISTURB_MAG_RANGES[kind]
         if strat is None:
             return float(rng.uniform(lo, hi))
         return strat.draw(rng, (task_id, kind), lo, hi)
 
     def draw_onset():
-        f_lo, f_hi = META_DISTURB_ONSET_FRAC
+        f_lo, f_hi = fault_cfg.META_DISTURB_ONSET_FRAC
         o = int(rng.uniform(f_lo, f_hi) * horizon)
         return max(1, min(horizon - 1, o))
 
     def draw_reactor(kind):
-        if kind in PLANT_DISTURBANCES or rng.random() < META_PLANTWIDE_FRAC:
+        if kind in PLANT_DISTURBANCES or rng.random() < fault_cfg.META_PLANTWIDE_FRAC:
             return None
         return int(rng.integers(N_REACTORS))
 
     def draw_windows(t):
         out = []
-        while t < horizon - 1 and len(out) < META_RECURRENT_MAX:
-            on = int(rng.integers(META_RECURRENT_ON_H[0],
-                                  META_RECURRENT_ON_H[1] + 1))
+        while t < horizon - 1 and len(out) < fault_cfg.META_RECURRENT_MAX:
+            on = int(rng.integers(fault_cfg.META_RECURRENT_ON_H[0],
+                                  fault_cfg.META_RECURRENT_ON_H[1] + 1))
             out.append((t, t + on))
-            t += on + int(rng.integers(META_RECURRENT_OFF_H[0],
-                                       META_RECURRENT_OFF_H[1] + 1))
+            t += on + int(rng.integers(fault_cfg.META_RECURRENT_OFF_H[0],
+                                       fault_cfg.META_RECURRENT_OFF_H[1] + 1))
         return out
 
     kind = str(rng.choice(candidate_kinds))
@@ -334,9 +317,9 @@ def maybe_schedule_disturbance(env, prob=None, rng=None, task_id=None,
         weights = np.asarray([patterns[k] for k in names], dtype=float)
         pattern = names[int(rng.choice(len(names), p=weights / weights.sum()))]
     if pattern == "compound":
-        pairs = [p_ for p_ in META_COMPOUND_PAIRS
+        pairs = [p_ for p_ in fault_cfg.META_COMPOUND_PAIRS
                  if p_[0] in candidate_kinds and p_[1] in candidate_kinds]
-        if pairs and rng.random() < META_COMPOUND_PAIR_FRAC:
+        if pairs and rng.random() < fault_cfg.META_COMPOUND_PAIR_FRAC:
             k1, k2 = pairs[int(rng.integers(len(pairs)))]
             parts = [(k1, draw_mag(k1), draw_reactor(k1)),
                      (k2, draw_mag(k2), draw_reactor(k2))]
@@ -350,9 +333,9 @@ def maybe_schedule_disturbance(env, prob=None, rng=None, task_id=None,
     else:
         entries = pattern_schedule(
             kind, mag, pattern, onset, reactor, horizon,
-            spike_h=int(rng.integers(META_SPIKE_H[0], META_SPIKE_H[1] + 1)),
-            gradual_h=int(META_GRADUAL_FRAC * horizon),
-            treads=META_DRIFT_TREADS, windows=draw_windows(onset))
+            spike_h=int(rng.integers(fault_cfg.META_SPIKE_H[0], fault_cfg.META_SPIKE_H[1] + 1)),
+            gradual_h=int(fault_cfg.META_GRADUAL_FRAC * horizon),
+            treads=fault_cfg.META_DRIFT_TREADS, windows=draw_windows(onset))
 
     schedule = [(e["kind"], e["onset"], e["magnitude"],
                  None if e["kind"] in PLANT_DISTURBANCES else e["reactor"],

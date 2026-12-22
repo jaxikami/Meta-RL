@@ -4,8 +4,7 @@
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import (Z_INFORM_MIN_SNR, Z_INFORM_MIN_PRIOR_SENS,
-                                    PLOT_DIR)
+from metarl.training import config as cfg
 from metarl.training.arms import ARMS, ARM_ORDER
 from metarl.training.eval_stats import CORRECTED_METRICS
 from metarl.training.metrics import _fmt_delta, _fmt_delta_sci
@@ -76,9 +75,9 @@ def _print_eval(results, summary):
         sens = summary.get("z_actor_sens", float("nan"))
         act_ok = summary.get("z_actor_pass", False)
         print(f"\nlatent: encoder SNR {snr:.2f} "
-              f"({'>= ' if ok else '< '}{Z_INFORM_MIN_SNR}), actor "
+              f"({'>= ' if ok else '< '}{cfg.Z_INFORM_MIN_SNR}), actor "
               f"d|a|/d|z| {sens:.1e} ({'> ' if act_ok else '<= '}"
-              f"{Z_INFORM_MIN_PRIOR_SENS}) -> "
+              f"{cfg.Z_INFORM_MIN_PRIOR_SENS}) -> "
               f"{'PASS' if summary.get('z_pass') else 'FAIL'}"
               + ("" if act_ok else " (the actor does not read z)"))
     if summary.get("shared_shield"):
@@ -108,5 +107,5 @@ def _print_eval(results, summary):
                   f"Pi {_fmt_delta_sci(v['d_score'])}")
     _print_tiers(summary.get("tiers", {}))
     _print_corrected(summary.get("corrected", {}))
-    print(f"\nfull per-scenario tables: eval.json  |  figures: {PLOT_DIR}  |  "
+    print(f"\nfull per-scenario tables: eval.json  |  figures: {cfg.PLOT_DIR}  |  "
           f"redraw figures only: python -m metarl plot_eval")

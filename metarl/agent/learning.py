@@ -20,20 +20,10 @@ from metarl.agent.windows import WindowMixin
 class LearningMixin(WindowMixin):
     """The meta-gradient update of ``PEARLAgent``."""
 
-    def _critic_cond(self, z, ctx, priv=None):
-        """The critics' conditioning vector: z [, task] [, privileged state]."""
-        parts = [z]
-        if self.critic_task_context:
-            parts.append(ctx)
-        if self.critic_privileged_dim:
-            if priv is None or priv.shape[-1] != self.critic_privileged_dim:
-                raise ValueError(
-                    f"the critics read a {self.critic_privileged_dim}-wide "
-                    f"privileged state, got "
-                    f"{None if priv is None else tuple(priv.shape)}: build "
-                    f"the replay with priv_dim={self.critic_privileged_dim}")
-            parts.append(priv)
-        return parts[0] if len(parts) == 1 else torch.cat(parts, dim=-1)
+    @staticmethod
+    def _critic_cond(z, ctx, priv):
+        """What conditions the critics: z, true plant parameters, true state."""
+        return torch.cat([z, ctx, priv], dim=-1)
 
     @torch.no_grad()
     def _decay_toward_source(self):
@@ -73,15 +63,13 @@ class LearningMixin(WindowMixin):
         b = self._sample_batch(replay, tasks, batch_size, context_size,
                                step_encoder)
 
-        # gate_open: the learned detector's opening (what deployment acts
-        # through); gate_act: the opening the training rollouts acted through
-        # (fully open under train_gate_open).
+        # gate_open: how far the learned gate would open (logged only).
+        # gate_act: how far it is open in training, i.e. fully.
         gate_open = gate_act = None
         if self.adapt_gate:
             with torch.no_grad():
                 gate_open = self._gate_open(self.gate, b.z.detach())
-                gate_act = (torch.ones_like(gate_open) if self.train_gate_open
-                            else gate_open)
+                gate_act = torch.ones_like(gate_open)
         critic_terms = self._critic_step(b, gate_act, step_encoder)
         actor_terms = (self._actor_step(b, gate_act)
                        if train_actor else self._idle_actor_terms())
@@ -146,11 +134,10 @@ class LearningMixin(WindowMixin):
                 entropy_term = gate_act * entropy_term
             target = b.r + (1.0 - b.d) * self.gamma * (
                 torch.min(q1_t, q2_t) - entropy_term)
-        # Unless critic_detach_z, z is not detached here: this is the
-        # encoder's Bellman gradient. The history features are not detached
-        # either, unless the history module is frozen.
-        z_q = b.z.detach() if self.critic_detach_z else b.z
-        q1, q2 = self.critic(b.feat, b.a, self._critic_cond(z_q, b.ctx, b.priv))
+        # z is detached, so this loss does not train the encoder. It does train
+        # the history module (through ``feat``), unless that is frozen.
+        q1, q2 = self.critic(b.feat, b.a, self._critic_cond(
+            b.z.detach(), b.ctx, b.priv))
         critic_loss = (F.smooth_l1_loss(q1, target, beta=1.0)
                        + F.smooth_l1_loss(q2, target, beta=1.0))
         zero = torch.zeros((), device=device)
@@ -228,9 +215,8 @@ class LearningMixin(WindowMixin):
                                    self._critic_cond(zd, b.ctx, b.priv))
         actor_loss = batch_mean(self.alpha.detach() * logp_pi
                                 - torch.min(q1_pi, q2_pi))
-        apn_obs = (b.priv[:, :self.obs_dim]
-                   if (self.pomdp and self.critic_privileged_dim >= self.obs_dim)
-                   else None)
+        # The privileged state starts with the exact observation.
+        apn_obs = b.priv[:, :self.obs_dim] if self.pomdp else None
         actor_loss, terms["safety_loss"], terms["map_loss"] = (
             self._apn_actor_terms(actor_loss, b.o, b.feat_d, zd, gate_act,
                                   batch_mean, apn_obs=apn_obs))

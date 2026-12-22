@@ -2,6 +2,7 @@
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import copy
+from contextlib import contextmanager
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
@@ -10,27 +11,20 @@ import torch
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import standardize_context, N_REACTORS
 from metarl.env.layout import ACTION_DIM, ACTION_DIM_PER_REACTOR
-from metarl.training.config import CONSTRAINT_NAMES, DEPTH_CONSTRAINTS
+from metarl.training import config as cfg
 from metarl.training.metrics import violation_burden, net_production
-from metarl.training.tasks import (as_fault_schedule, apply_fault_schedule,
-                                   maybe_schedule_disturbance)
+from metarl.training.tasks import as_fault_schedule, apply_fault_schedule
 
 
-def collect_rollout(env, agent, replay, task_id, task, add_to_replay=True,
-                    disturb=False, rng=None, strat=None, patterns=None,
-                    schedule=None):
-    """Run one stochastic training episode; returns (reward, violations, steps).
+def collect_rollout(env, agent, replay, task_id, task, schedule=()):
+    """Run one training episode (random actions) and store it in ``replay``.
 
-    ``schedule`` (any ``as_fault_schedule`` form, [] for none) installs a
-    fault schedule drawn elsewhere; otherwise ``disturb`` draws one here.
+    ``schedule`` holds the episode's faults, in any ``as_fault_schedule`` form.
+
+    Returns:
+        Tuple (reward, violation events, steps).
     """
-    if schedule is not None:
-        apply_fault_schedule(env, schedule)
-    elif disturb:
-        maybe_schedule_disturbance(env, rng=rng, task_id=task_id, strat=strat,
-                                   patterns=patterns)
-    else:
-        env.clear_disturbances()
+    apply_fault_schedule(env, schedule)
     env.set_task(task)
     state = env.reset()
     agent.z_mode = "sample"
@@ -38,12 +32,10 @@ def collect_rollout(env, agent, replay, task_id, task, add_to_replay=True,
 
     total_r, total_v, steps = 0.0, 0, 0
     step_rewards, acted_on, apn_acted_on, led_to, acted = [], [], [], [], []
-    store_priv = (add_to_replay and replay is not None
-                  and getattr(replay, "priv_dim", 0) > 0)
-    priv = env.privileged_state() if store_priv else None
+    priv = env.privileged_state()
     done = False
-    # Training rollouts of train_gate_open act through the actor everywhere.
-    if getattr(agent, "train_gate_open", False):
+    # In training the gate is held open, so that the actor practises.
+    if agent.adapt_gate:
         agent.gate_floor = 1.0
     try:
         while not done:
@@ -52,24 +44,24 @@ def collect_rollout(env, agent, replay, task_id, task, add_to_replay=True,
             # action, counting a consequence-only fault from its first alarm.
             fault = env.fault_label()
             safe_a, _ = agent.select_action(state, deterministic=False)
-            apn_o = getattr(agent, "_last_apn_obs", None)
-            apn_o = state if apn_o is None else apn_o.copy()
+            # What the shield read: its estimate on a partly hidden plant.
+            apn_o = (state if agent._last_apn_obs is None
+                     else agent._last_apn_obs.copy())
             apn_acted_on.append(apn_o)
-            if replay is not None and hasattr(replay, "apn_obs"):
+            if hasattr(replay, "apn_obs"):
                 replay.apn_obs.append(apn_o)
             next_state, r, done, info = env.step(safe_a)
             agent.observe_step(next_state, info)
             acted.append(safe_a)
-            if add_to_replay and replay is not None:
-                # The EFFECTIVE context after this step, clipped (a fired leak
-                # is many prior SDs away).
-                ctx_true = np.clip(
-                    standardize_context(env.get_effective_context()), -6.0, 6.0)
-                next_priv = env.privileged_state() if store_priv else None
-                replay.add(task_id, state, safe_a, r, next_state, done,
-                           ctx_true, fault=fault, priv=priv,
-                           next_priv=next_priv, alarms=info["alarms"])
-                priv = next_priv
+            # The plant parameters after this step, faults included. Clipped:
+            # a leak fault is many standard deviations from normal.
+            ctx_true = np.clip(
+                standardize_context(env.get_effective_context()), -6.0, 6.0)
+            next_priv = env.privileged_state()
+            replay.add(task_id, state, safe_a, r, next_state, done,
+                       ctx_true, fault=fault, priv=priv,
+                       next_priv=next_priv, alarms=info["alarms"])
+            priv = next_priv
             agent.update_context(state, safe_a, r, next_state, info["alarms"])
             led_to.append(next_state)
             state = next_state
@@ -88,8 +80,7 @@ def collect_rollout(env, agent, replay, task_id, task, add_to_replay=True,
 class TransitionRecorder:
     """Stands in for a replay buffer: keeps ``add``'s arguments in order."""
 
-    def __init__(self, priv_dim=0):
-        self.priv_dim = int(priv_dim)
+    def __init__(self):
         self.items = []
         self.apn_obs = []
 
@@ -111,7 +102,7 @@ def collect_episode_record(env, agent, task_id, task, schedule, seed):
     np.random.seed(int(seed) % (2 ** 32))
     torch.manual_seed(int(seed))
     agent.proj_stats(reset=True)
-    rec = TransitionRecorder(priv_dim=getattr(agent, "critic_privileged_dim", 0))
+    rec = TransitionRecorder()
     r, v, steps = collect_rollout(env, agent, rec, task_id, task,
                                   schedule=list(schedule))
     obs = np.stack([a[1] for a, _ in rec.items])
@@ -142,7 +133,7 @@ def ingest_episode_record(agent, replay, rec):
     return rec["reward"], rec["violations"], rec["steps"]
 
 
-CONSTRAINT_IDS = tuple(CONSTRAINT_NAMES)
+CONSTRAINT_IDS = tuple(cfg.CONSTRAINT_NAMES)
 
 
 def _start_episode(env, agent, task, disturbance, index=0, keep_states=False):
@@ -175,8 +166,8 @@ def _start_episode(env, agent, task, disturbance, index=0, keep_states=False):
             "states": [] if keep_states else None,
             "viol_by_constraint": {cid: 0 for cid in CONSTRAINT_IDS},
             "viol_by_reactor": np.zeros(N_REACTORS, dtype=np.int64),
-            "viol_depth_sum": {cid: 0.0 for cid in DEPTH_CONSTRAINTS},
-            "viol_depth_max": {cid: 0.0 for cid in DEPTH_CONSTRAINTS}}
+            "viol_depth_sum": {cid: 0.0 for cid in cfg.DEPTH_CONSTRAINTS},
+            "viol_depth_max": {cid: 0.0 for cid in cfg.DEPTH_CONSTRAINTS}}
 
 
 def _advance(env, agent, ep, stop_at=None, recorder=None):
@@ -292,17 +283,23 @@ def _episode_metrics(env, agent, ep):
     }
 
 
-def rollout_deterministic(env, agent, task, z_mode="mean", disturbance=None,
-                          index=0):
-    """Run one deterministic episode and return production and safety metrics."""
-    prev_mode = agent.z_mode
+@contextmanager
+def mean_z(agent):
+    """The agent reads z as its mean, not a random sample, as in deployment."""
+    before = agent.z_mode
+    agent.z_mode = "mean"
     try:
-        agent.z_mode = z_mode
+        yield
+    finally:
+        agent.z_mode = before
+
+
+def rollout_deterministic(env, agent, task, disturbance=None, index=0):
+    """Run one deterministic episode and return production and safety metrics."""
+    with mean_z(agent):
         ep = _start_episode(env, agent, task, disturbance, index)
         _advance(env, agent, ep)
         return _episode_metrics(env, agent, ep)
-    finally:
-        agent.z_mode = prev_mode
 
 
 def snapshot(env, agent, ep):
@@ -333,7 +330,7 @@ def resume(agent, snap, schedule=()):
     return env, ep
 
 
-def scenario_rollouts(env, agent, task, schedules, z_mode="mean", index=0):
+def scenario_rollouts(env, agent, task, schedules, index=0):
     """Deterministic rollouts of one task under several fault schedules.
 
     Every schedule is undisturbed up to its first onset, so the undisturbed
@@ -353,9 +350,7 @@ def scenario_rollouts(env, agent, task, schedules, z_mode="mean", index=0):
     """
     scheds = [as_fault_schedule(s, index) for s in schedules]
     firsts = [min(d["onset"] for d in s) if s else None for s in scheds]
-    prev_mode = agent.z_mode
-    try:
-        agent.z_mode = z_mode
+    with mean_z(agent):
         ep = _start_episode(env, agent, task, None, index=index)
         snaps = {}
         for t in sorted({f for f in firsts if f is not None}):
@@ -372,11 +367,9 @@ def scenario_rollouts(env, agent, task, schedules, z_mode="mean", index=0):
             _advance(b_env, agent, b_ep)
             rows.append(_episode_metrics(b_env, agent, b_ep))
         return rows
-    finally:
-        agent.z_mode = prev_mode
 
 
-def branched_rollouts(env, agent, task, faults, onset, z_mode="mean", index=0):
+def branched_rollouts(env, agent, task, faults, onset, index=0):
     """Deterministic rollouts of one task: undisturbed, then under each fault.
 
     Every fault steps at ``onset`` (``scenario_rollouts``).
@@ -391,4 +384,4 @@ def branched_rollouts(env, agent, task, faults, onset, z_mode="mean", index=0):
     """
     schedules = [None] + [[(f[0], onset, f[1], f[2] if len(f) > 2 else None)]
                           for f in faults]
-    return scenario_rollouts(env, agent, task, schedules, z_mode, index=index)
+    return scenario_rollouts(env, agent, task, schedules, index=index)

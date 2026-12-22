@@ -3,9 +3,27 @@
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import torch
 
+# ─── Local ────────────────────────────────────────────────────────────────────
+from metarl.agent.common import _on_rollout_device
+
 
 class RolloutSyncMixin:
     """Keeps the acting copies and the workers on the trained weights."""
+
+    def _init_rollout_copies(self):
+        """A CPU copy (``*_r``) of every network that acts."""
+        self._actor_r = _on_rollout_device(self.actor)
+        self._encoder_r = _on_rollout_device(self.encoder)
+        self._apn_r = _on_rollout_device(self.apn)
+        self._base_r = _on_rollout_device(self.base_actor)
+        self._gate_r = _on_rollout_device(self.gate)
+        self._fault_r = _on_rollout_device(self.fault_head)
+        self._roll_stale = False
+        self._base_stale = False
+        # Whether the base policy reads exactly the actor's history (a warm
+        # start freezes it), so acting folds each observation once.
+        self._base_shares_history = False
+        self._share_check = True
 
     def _mark_rollout_stale(self):
         self._roll_stale = self._actor_r is not self.actor
@@ -20,7 +38,7 @@ class RolloutSyncMixin:
     def _history_inputs(actor):
         """The tensors ``history_step`` reads: the history and the input norm."""
         return {k: v for k, v in actor.state_dict().items()
-                if k.split(".")[0] in ("history", "obs_norm", "in_norm")}
+                if k.split(".")[0] in ("history", "obs_norm")}
 
     def _sync_rollout(self):
         """Refresh the rollout copies if the training weights changed."""
@@ -56,14 +74,11 @@ class RolloutSyncMixin:
             "gate": to_np(self.gate) if self.adapt_gate else None,
             # ``load`` may adopt a checkpoint's sharpness.
             "gate_sharpness": self.gate_sharpness,
-            "ret_rms": (None if self.ret_rms is None else
-                        (self.ret_rms.mean, self.ret_rms.var, self.ret_rms.count)),
+            "ret_rms": (self.ret_rms.mean, self.ret_rms.var, self.ret_rms.count),
             # The shield as refined so far: a worker's is built from disk.
             "apn_kinetic": (None if self.kinetic is None
                             else to_np(self.kinetic)),
-            # Not needed to act, but a worker that decodes z with it (the
-            # five-reactor evaluation's decoded draw) would otherwise read its
-            # untrained head, which decoded every draw as ~1.0.
+            # Not needed to act, but five_reactor's workers decode z with it.
             "aux": None if self.aux is None else to_np(self.aux),
             "fault_head": (None if self.fault_head is None
                            else to_np(self.fault_head)),
@@ -91,9 +106,8 @@ class RolloutSyncMixin:
             self.gate_sharpness = float(weights.get("gate_sharpness",
                                                     self.gate_sharpness))
             self._mark_base_stale()
-        if self.ret_rms is not None and weights["ret_rms"] is not None:
-            self.ret_rms.mean, self.ret_rms.var, self.ret_rms.count = (
-                float(v) for v in weights["ret_rms"])
+        self.ret_rms.mean, self.ret_rms.var, self.ret_rms.count = (
+            float(v) for v in weights["ret_rms"])
         if weights.get("apn_kinetic") is not None and self.kinetic is not None:
             self.install_kinetic(as_t(weights["apn_kinetic"]))
         if weights.get("aux") is not None and self.aux is not None:

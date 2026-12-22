@@ -21,7 +21,7 @@ from metarl.env.faults import DISTURBANCE_KIND_INDEX
 from metarl.env.plant import DISCHARGE_CUTOFF, FermentationPlant
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.history import token_index
-from metarl.training.config import CONSTRAINT_NAMES
+from metarl.training import config as cfg
 from metarl.training.tasks import make_env, apply_fault_schedule
 from metarl.training.heldout import violation_price
 from tests.helpers import (CTX, T1, PORTED_MODULES, PORTED_APN_MODULES, _ROOT,
@@ -74,12 +74,12 @@ def check_parity_with_fermentation_ppo():
         a = body(os.path.join(PPO_ROOT, src, f"{m}.py"))
         b = body(os.path.join(_ROOT, "metarl", "apn", f"{m}.py"))
         assert a == b, f"metarl/apn/{m}.py differs from Fermentation-PPO's {src}/{m}.py"
-    import metarl.env.config as cfg
+    import metarl.env.config as env_config
     ref = ppo["config"]
     for name in dir(ref):
         if name.startswith("_") or name in ("np",):
             continue
-        va, vb = getattr(ref, name), getattr(cfg, name)
+        va, vb = getattr(ref, name), getattr(env_config, name)
         if callable(va):
             va, vb = va(), vb()
         if isinstance(va, dict):
@@ -353,8 +353,8 @@ def check_privileged_state_and_heat_load():
 
 def check_constraint_ids_and_lagrangian():
     """The constraint names are the environment's ids; the Lagrangian switch."""
-    assert set(CONSTRAINT_NAMES) == set(range(1, 10))
-    assert CONSTRAINT_NAMES[3] == "storage_overflow" and CONSTRAINT_NAMES[9] == "heat_load"
+    assert set(cfg.CONSTRAINT_NAMES) == set(range(1, 10))
+    assert cfg.CONSTRAINT_NAMES[3] == "storage_overflow" and cfg.CONSTRAINT_NAMES[9] == "heat_load"
     env = make_env(lagrangian=False)
     assert isinstance(env, PlantFermentationEnv) and env.fixed_violation_penalties
     assert not env.lagrange_updates_enabled and not env.use_lagrangian

@@ -44,10 +44,7 @@ CONTEXT_SIZE = 128
 # Run training episodes in the worker processes while the GPU updates.
 COLLECT_IN_WORKERS = os.environ.get("PLANT_COLLECT_WORKERS", "1") != "0"
 
-# ─── Reward and constraint prices ─────────────────────────────────────────────
-NORMALIZE_REWARDS = True
-REWARD_SCALE = 1.0
-RESET_LAMBDAS_PER_EPISODE = True
+# ─── Constraint prices ────────────────────────────────────────────────────────
 # Highest price (Lagrange multiplier) of a constraint. At the plant's own cap
 # of 2.0, training on faults collapsed.
 LAGRANGE_MAX = float(os.environ.get("PLANT_LAGRANGE_MAX", 0.5))
@@ -60,31 +57,14 @@ APN_SAFETY_GRAD_WEIGHT = 1.0
 # training episodes.
 APN_REFINE_EVERY = 5
 APN_REFINE_EPISODES = 10
-# Adjust the safety margins during an episode.
-APN_ADAPTATION = True
 # Processes that label KineticNet's training data (0: one per CPU).
 APN_DATA_WORKERS = int(os.environ.get("PLANT_APN_WORKERS", 0))
 
-# ─── Networks (the same for every arm; a change invalidates checkpoints) ──────
-USE_FILM = True
-NET_ACTOR_HIDDEN = 256
-NET_CRITIC_HIDDEN = 1024
-NET_CRITIC_TOKEN_HIDDEN = 256
-NET_MIXER_LAYERS = 2            # attention between reactors in the critics
-NET_MIXER_HEADS = 4
-NET_HISTORY_HIDDEN = 256        # GRU over each reactor's past
-NET_HISTORY_LAYERS = 2
-NET_HISTORY_ATTN_DIM = 64
-NET_HISTORY_ATTN_HEADS = 4
-NET_HISTORY_SKIP = 128
-NET_DEPTH = 3
-NET_LAYER_NORM = True
-NET_RESIDUAL = True
-NET_OBS_NORM = True
-NET_ENCODER_LAYER_NORM = True
-NET_ENCODER_HIDDEN = 128
-NET_HEAD_HIDDEN = 128
-NET_WEIGHT_DECAY = 1e-2
+# ─── Optimizers (network sizes: NET in metarl/agent/common.py) ────────────────
+LEARNING_RATE = 5e-4
+WEIGHT_DECAY = 1e-2
+GAMMA = 0.99                    # discount per step
+TAU = 5e-3                      # speed of the target critics
 
 # ─── Learning z ───────────────────────────────────────────────────────────────
 META_ENCODER_LR = 5e-4
@@ -99,15 +79,11 @@ AUX_SAMPLE_FRAC = 0.1
 # (channel of the privileged state, centre, scale): each lot's mean titer.
 META_AUX_STATE_TARGETS = tuple((c, 0.35, 0.2) for c in LOT_TITER_PRIV_CHANNELS)
 META_FAULT_CLS_WEIGHT = 1.0
-# The critics' loss does not train the encoder.
-META_CRITIC_DETACH_Z = True
 
 # ─── Adaptation gate ──────────────────────────────────────────────────────────
 GATE_LOSS_WEIGHT = 1.0
 GATE_SHARPNESS = 4.0
 GATE_INIT_BIAS = -4.0           # starts almost shut
-# In training the gate is held open, so meta's actor practises at every step.
-META_TRAIN_GATE_OPEN = True
 # Open the gate only for fault kinds where meta beat saferl on the last
 # held-out checks.
 META_GATE_BY_KIND = True
@@ -120,8 +96,6 @@ META_ACTOR_WARMUP_ITERS = 300
 # Train only the actor's response to z (its FiLM weights), so that meta
 # equals saferl at z = 0.
 META_Z_ONLY_ADAPT = True
-# The actor reads the mean of z, not a random sample.
-META_ACTOR_Z_MEAN = True
 # Weight of a step without a fault in the actor's loss (with a fault: 1).
 META_ACTOR_NOMINAL_WEIGHT = 0.25
 # Pull of the FiLM weights toward zero, i.e. toward saferl.
@@ -148,7 +122,6 @@ HELDOUT_TASK_SEED = 777
 HELDOUT_CORNER_TASKS = 2
 HELDOUT_CORNER_SEED = 31337
 HELDOUT_CORNER_CANDIDATES = 512
-HELDOUT_Z_MODE = "mean"
 # One worker process per task.
 HELDOUT_WORKERS = int(os.environ.get(
     "PLANT_HELDOUT_WORKERS",
@@ -181,10 +154,9 @@ SELECT_VIOL_WEIGHT = 1.0
 SELECT_SMOOTH_CHECKS = 5
 # Faults whose checks must pass the limits on their own: the ones the online
 # measurements show.
-GATE_FAULT_KINDS = ("leak", "feed_gain", "downstream_rate")
+SELECT_FAULT_KINDS = ("leak", "feed_gain", "downstream_rate")
 
 # ─── Early stopping (patience counts held-out checks) ─────────────────────────
-EARLY_STOP_ENABLED = True
 EARLY_STOP_MIN_ITERS = 20
 EARLY_STOP_PATIENCE = int(os.environ.get("PLANT_EARLY_STOP_PATIENCE", 50))
 EARLY_STOP_MIN_REL_DELTA = 1e-3
@@ -206,7 +178,6 @@ TIME_BUDGET_H = float(os.environ.get("PLANT_TIME_BUDGET_H", 0))
 # ─── Final evaluation ─────────────────────────────────────────────────────────
 EVAL_EPISODES = int(os.environ.get("PLANT_EVAL_EPISODES", 100))
 EVAL_WORKERS = int(os.environ.get("PLANT_EVAL_WORKERS", os.cpu_count() or 1))
-EVAL_Z_MODE = "mean"
 EVAL_CHECKPOINT = os.environ.get("PLANT_EVAL_CHECKPOINT", "best")
 if EVAL_CHECKPOINT not in ("best", "final"):
     raise ValueError(f"PLANT_EVAL_CHECKPOINT must be 'best' or 'final', "
@@ -250,11 +221,9 @@ Z_INFORM_DISTURBANCES = (
 
 # ─── Partly hidden plant (PLANT_POMDP=1): everything that differs ─────────────
 # saferl never saw missing or late readings, so here meta's whole actor learns
-# from the critics, and the encoder is larger. z itself is also wider
-# (LATENT_DIM in metarl/agent/common.py).
+# from the critics. z and the encoder are also wider (NET in
+# metarl/agent/common.py).
 if POMDP_MODE:
-    NET_ENCODER_HIDDEN = 256
-    NET_HEAD_HIDDEN = 256
     META_KL_LAMBDA = 0.02
     AUX_WEIGHT = 15.0
     # z must also predict the concentrations the sensors hide or delay.

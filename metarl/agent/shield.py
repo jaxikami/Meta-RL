@@ -58,8 +58,7 @@ class ShieldBackoff(AdaptiveBackoff):
 class ShieldMixin:
     """The APN projection, its L3 adaptation and KineticNet refresh of ``PEARLAgent``."""
 
-    def _init_shield(self, apn, penalty_weight, safety_grad_weight,
-                     hard_project, adaptation, pomdp=False):
+    def _init_shield(self, apn, penalty_weight, safety_grad_weight, pomdp):
         # The APN (``metarl.apn.apn.MultiHeadAPN``) is frozen; only its
         # KineticNet moves, refreshed by ``refiner`` (training process only).
         self.apn = apn
@@ -69,8 +68,6 @@ class ShieldMixin:
                 p.requires_grad_(False)
         self.apn_penalty_weight = float(penalty_weight)
         self.apn_safety_grad_weight = float(safety_grad_weight)
-        self.apn_hard_project = bool(hard_project)
-        self.apn_adaptation = bool(adaptation)
         self.pomdp = bool(pomdp)
         self._observer = NominalSoftSensor(N_REACTORS) if self.pomdp else None
         self._last_apn_obs = None
@@ -107,9 +104,7 @@ class ShieldMixin:
         return x.reshape(-1, N_REACTORS, x.shape[-1] // N_REACTORS)
 
     def _shield_l3(self):
-        """L3's offsets and residual for the APN (none without adaptation)."""
-        if not self.apn_adaptation:
-            return {}
+        """L3's offsets and residual for the APN."""
         return {"offsets": self._shield_backoff.offsets(),
                 "residual": self._shield_residual.tensors(ROLLOUT_DEVICE)}
 
@@ -119,7 +114,7 @@ class ShieldMixin:
         Precedence: mask > projection > actor. L3's residual is first fitted
         to the transition the last executed action caused.
         """
-        if self._apn_r is None or not self.apn_hard_project:
+        if self._apn_r is None:
             return action
         if mask is None:
             mask = self._stage_mask(obs)
@@ -135,7 +130,7 @@ class ShieldMixin:
         else:
             apn_rows = rows
             self._last_apn_obs = None
-        if self.apn_adaptation and self._shield_last is not None:
+        if self._shield_last is not None:
             last_obs, last_act = self._shield_last
             self._shield_residual.update(last_obs, last_act,
                                          apn_rows[0].cpu().numpy())
@@ -164,8 +159,7 @@ class ShieldMixin:
             info: The step's info dict ('violation_counts' and the alarms'
                 depths).
         """
-        if (self._apn_r is None or not self.apn_hard_project
-                or not self.apn_adaptation or self._shield_last is None):
+        if self._apn_r is None or self._shield_last is None:
             return
         self._shield_backoff.update(info.get("violation_counts", {}))
         # Exact-depth cap relocation reads hidden exceedance depth / peak heat
@@ -300,25 +294,21 @@ class ShieldMixin:
         """
         safety_pen = torch.zeros((), device=device)
         map_pen = torch.zeros((), device=device)
-        if self.apn is None or not (self.apn_penalty_weight > 0.0
-                                    or self.apn_safety_grad_weight > 0.0):
+        if self.apn is None:
             return actor_loss, safety_pen, map_pen
         a_det, _, _ = self._safe_sample(o, feat, zd, deterministic=True,
                                         with_logprob=False, gate=gate)
         o_apn = o if apn_obs is None else apn_obs
         s_rows, a_rows = self._rows(o_apn), self._rows(a_det)
-        if self.apn_safety_grad_weight > 0.0:
-            m = self.apn.margins(s_rows, a_rows)
-            hinge = F.softplus(SAFETY_SHARPNESS * (SAFETY_EPS - m)) / SAFETY_SHARPNESS
-            safety_pen = batch_mean(hinge.mean(dim=-1))
-            actor_loss = actor_loss + self.apn_safety_grad_weight * safety_pen
-        if self.apn_penalty_weight > 0.0:
-            with torch.no_grad():
-                m = self.apn.margins(s_rows, a_rows.detach())
-                w_unsafe = torch.clamp(-m.min(dim=1).values, min=0.0) + 0.1
-                a_safe = self._project_batch(s_rows, a_rows.detach(), m)
-                a_safe = self._apply_safety(o, a_safe.reshape(a_det.shape))
-            map_pen = batch_mean((a_det - a_safe).pow(2).mean(dim=-1)
-                                 * w_unsafe)
-            actor_loss = actor_loss + self.apn_penalty_weight * map_pen
+        m = self.apn.margins(s_rows, a_rows)
+        hinge = F.softplus(SAFETY_SHARPNESS * (SAFETY_EPS - m)) / SAFETY_SHARPNESS
+        safety_pen = batch_mean(hinge.mean(dim=-1))
+        actor_loss = actor_loss + self.apn_safety_grad_weight * safety_pen
+        with torch.no_grad():
+            m = self.apn.margins(s_rows, a_rows.detach())
+            w_unsafe = torch.clamp(-m.min(dim=1).values, min=0.0) + 0.1
+            a_safe = self._project_batch(s_rows, a_rows.detach(), m)
+            a_safe = self._apply_safety(o, a_safe.reshape(a_det.shape))
+        map_pen = batch_mean((a_det - a_safe).pow(2).mean(dim=-1) * w_unsafe)
+        actor_loss = actor_loss + self.apn_penalty_weight * map_pen
         return actor_loss, safety_pen, map_pen

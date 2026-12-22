@@ -6,19 +6,21 @@ import sys
 
 import numpy as np
 
-from metarl.env.config import (N_REACTORS, nominal_task, R_MASS, R_STAGE,
-                               REACTOR_FLOW_SCALE)
+from metarl.env.config import (N_REACTORS, nominal_task, sample_task, R_MASS,
+                               R_STAGE, REACTOR_FLOW_SCALE)
 from metarl.env.layout import (STATE_DIM, ACTION_DIM, STORAGE_CHANNEL,
-                               PRIVILEGED_STATE_DIM, apply_stage_mask_np,
+                               apply_stage_mask_np,
                                reactor_channel)
 from metarl.agent.pearl import PEARLAgent
-from metarl.training.config import CONTEXT_SIZE, META_AUX_STATE_TARGETS
+from metarl.training import config as cfg
+from metarl.training.rollouts import collect_rollout
+from metarl.training.tasks import maybe_schedule_disturbance
 
 # The repository root, and Fermentation-PPO's checkout for the parity check.
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PPO_ROOT = os.environ.get("FERMENTATION_PPO_ROOT",
                           os.path.join(os.path.dirname(_ROOT), "Fermentation-PPO"))
-CTX = CONTEXT_SIZE
+CTX = cfg.CONTEXT_SIZE
 T1 = -0.34657359          # clock action of exactly 1.0x
 # Fault kinds that cost the scripted policies nothing: killed yeast regrows
 # within the batch.
@@ -137,6 +139,12 @@ def _ppo_modules():
 def _ctx_agent(**kw):
     """A context agent configured as the meta arm (gate optional)."""
     return PEARLAgent(STATE_DIM, ACTION_DIM,
-                      critic_task_context=True,
-                      critic_privileged_dim=PRIVILEGED_STATE_DIM,
-                      aux_state_targets=META_AUX_STATE_TARGETS, **kw)
+                      aux_state_targets=cfg.META_AUX_STATE_TARGETS, **kw)
+
+
+def _faulted_rollout(env, agent, replay, rng, patterns=None):
+    """One training episode on a fresh task, with a fault drawn as in training."""
+    task = sample_task(rng)
+    fault = maybe_schedule_disturbance(env, rng=rng, patterns=patterns)
+    return collect_rollout(env, agent, replay, 0, task,
+                           schedule=[] if fault is None else fault["schedule"])

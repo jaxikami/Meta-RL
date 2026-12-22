@@ -5,10 +5,7 @@ from metarl.env.faults import ADDITIVE_DISTURBANCES
 from metarl.env.disturbances import (EVAL_DISTURBANCES, FAULT_PATTERNS,
                                      EVAL_SPIKE_H, EVAL_GRADUAL_H,
                                      EVAL_RECURRENT_WINDOWS)
-from metarl.training.fault_config import (META_DRIFT_TREADS,
-                                          META_DISTURB_MAG_RANGES,
-                                          EVAL_EXTRAPOLATION,
-                                          EVAL_COMBINATIONS, EVAL_MISMATCH)
+from metarl.training import fault_config as fault_cfg
 from metarl.training.tasks import make_task_pool, pattern_schedule
 
 
@@ -38,7 +35,7 @@ def eval_fault_scenarios(onset, horizon=None):
             out[f"{label}_{pattern}"] = pattern_schedule(
                 d["kind"], d["magnitude"], pattern, onset, d["reactor"],
                 horizon, spike_h=EVAL_SPIKE_H, gradual_h=EVAL_GRADUAL_H,
-                treads=META_DRIFT_TREADS, windows=EVAL_RECURRENT_WINDOWS)
+                treads=fault_cfg.META_DRIFT_TREADS, windows=EVAL_RECURRENT_WINDOWS)
     return out
 
 
@@ -50,11 +47,11 @@ def extreme_magnitude(label):
     additive kind (nominal 0) takes EVAL_EXTRAPOLATION x its upper edge.
     """
     d = EVAL_DISTURBANCES[label]
-    lo, hi = META_DISTURB_MAG_RANGES[d["kind"]]
+    lo, hi = fault_cfg.META_DISTURB_MAG_RANGES[d["kind"]]
     if d["kind"] in ADDITIVE_DISTURBANCES:
-        return float(EVAL_EXTRAPOLATION * hi)
+        return float(fault_cfg.EVAL_EXTRAPOLATION * hi)
     edge = lo if d["magnitude"] < 1.0 else hi
-    return float(edge ** EVAL_EXTRAPOLATION)
+    return float(edge ** fault_cfg.EVAL_EXTRAPOLATION)
 
 
 def eval_tier_scenarios(onset, horizon):
@@ -69,7 +66,7 @@ def eval_tier_scenarios(onset, horizon):
         out[f"{label}_extreme"] = ("T1", pattern_schedule(
             d["kind"], extreme_magnitude(label), "step", onset, d["reactor"],
             horizon))
-    for name, parts in EVAL_COMBINATIONS.items():
+    for name, parts in fault_cfg.EVAL_COMBINATIONS.items():
         sched = []
         for label, pattern, t0, shift in parts:
             d = EVAL_DISTURBANCES[label]
@@ -79,7 +76,7 @@ def eval_tier_scenarios(onset, horizon):
                 d["kind"], d["magnitude"], pattern,
                 onset if t0 is None else t0, reactor, horizon,
                 spike_h=EVAL_SPIKE_H, gradual_h=EVAL_GRADUAL_H,
-                treads=META_DRIFT_TREADS, windows=EVAL_RECURRENT_WINDOWS)
+                treads=fault_cfg.META_DRIFT_TREADS, windows=EVAL_RECURRENT_WINDOWS)
         out[f"combo_{name}"] = ("T2", sched)
     return out
 
@@ -98,7 +95,7 @@ def eval_mismatch_scenarios(tasks):
     """
     return {f"mismatch_{name}": {"tasks": with_mismatch(tasks, spec),
                                  "dist": None, "tier": "T3"}
-            for name, spec in EVAL_MISMATCH.items()}
+            for name, spec in fault_cfg.EVAL_MISMATCH.items()}
 
 
 def eval_task_pools(n):

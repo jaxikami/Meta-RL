@@ -8,8 +8,7 @@ import torch
 
 from metarl.env.config import (N_REACTORS, nominal_task, sample_task,
                                TASK_CONTEXT_DIM, S_MAX, REACTOR_OBS_DIM)
-from metarl.env.layout import (STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM,
-                               DEFAULT_MASKED_ACTION, apply_stage_mask_np)
+from metarl.env.layout import (STATE_DIM, ACTION_DIM, DEFAULT_MASKED_ACTION, apply_stage_mask_np)
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.common import device
 from metarl.agent.replay import MultiTaskReplayBuffer
@@ -178,11 +177,8 @@ def check_pomdp():
     # branched vs from-scratch rollouts.
     agent = PEARLAgent(STATE_DIM, ACTION_DIM, use_context=True,
                        apn=MultiHeadAPN().to(device),
-                       critic_task_context=True,
-                       critic_privileged_dim=PRIVILEGED_STATE_DIM,
                        pomdp=True)
-    rep = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM,
-                                priv_dim=PRIVILEGED_STATE_DIM)
+    rep = MultiTaskReplayBuffer(STATE_DIM, ACTION_DIM)
     env.sensor_seed = None
     collect_rollout(env, agent, rep, 0, nominal_task())
     assert agent._last_apn_obs is not None and agent._last_apn_obs.shape == (STATE_DIM,)

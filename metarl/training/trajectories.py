@@ -40,14 +40,14 @@ import numpy as np
 from metarl.env.config import N_REACTORS
 from metarl.training.arms import (ARM_ORDER, ARMS, _build_agent,
                                   _load_preferring_best, arm_paths)
-from metarl.training.config import (DEPTH_CONSTRAINTS, EVAL_EPISODES,
-                                    EVAL_Z_MODE, LOG_DIR, SEED)
+from metarl.training import config as cfg
 from metarl.training.evaluate import _share_shield
 from metarl.training.scenarios import eval_scenarios, eval_task_pools
 from metarl.training.plots import (ARM_COLORS, PLOT_GRID, PLOT_INK, PLOT_INK2,
                                    PLOT_NEUTRAL, PLOT_SURFACE, _pyplot,
                                    _savefig, scenario_label)
-from metarl.training.rollouts import _advance, _episode_metrics, _start_episode
+from metarl.training.rollouts import (_advance, _episode_metrics,
+                                      _start_episode, mean_z)
 from metarl.training.tasks import (as_fault_schedule, make_arm_env,
                                    seed_everything)
 
@@ -80,18 +80,14 @@ def _record(env, agent, task, dist, index):
             "heat_cap": float(env.max_heat_load * getattr(env, "_cooling_cap_mult", 1.0)),
             "on_spec": float(info.get("on_spec_ethanol", np.nan)),
             "burden": float(sum(float(depth.get(c, depth.get(str(c), 0.0)))
-                                for c in DEPTH_CONSTRAINTS)),
+                                for c in cfg.DEPTH_CONSTRAINTS)),
             "M": np.asarray(env.M, dtype=float).tolist(),
         })
 
-    # As evaluate's rollouts act: the posterior mean, not a sample.
-    prev_mode, agent.z_mode = agent.z_mode, EVAL_Z_MODE
-    try:
+    with mean_z(agent):
         ep = _start_episode(env, agent, task, dist, index)
         _advance(env, agent, ep, recorder=rec)
         return ep, steps, _episode_metrics(env, agent, ep)
-    finally:
-        agent.z_mode = prev_mode
 
 
 def _paired_gaps(results, scenario):
@@ -261,14 +257,14 @@ def plot_trajectories(scenarios=None, pick=None):
     pick = pick or os.environ.get("PLANT_TRAJ_PICK", "median")
     if pick not in PICKS:
         raise SystemExit(f"pick must be one of {', '.join(PICKS)}, got {pick!r}")
-    path = os.path.join(LOG_DIR, "eval.json")
+    path = os.path.join(cfg.LOG_DIR, "eval.json")
     if not os.path.exists(path):
         raise SystemExit(f"{path} not found: run python -m metarl evaluate first")
     with open(path) as f:
         results = json.load(f)
     scenarios = list(scenarios or _default_scenarios(results))
 
-    seed_everything(SEED)
+    seed_everything(cfg.SEED)
     envs, agents = {}, {}
     for arm in ARM_ORDER:
         spec = ARMS[arm]
@@ -279,7 +275,7 @@ def plot_trajectories(scenarios=None, pick=None):
     _share_shield(agents)
     env0 = envs[ARM_ORDER[-1]]
     horizon = int(env0.max_steps)
-    pools = eval_scenarios(*eval_task_pools(EVAL_EPISODES), horizon // 2, horizon)
+    pools = eval_scenarios(*eval_task_pools(cfg.EVAL_EPISODES), horizon // 2, horizon)
 
     record = {}
     for name in scenarios:
@@ -321,8 +317,8 @@ def plot_trajectories(scenarios=None, pick=None):
                                     for g in runs[arm]["ep"]["gate_traj"]]}
                      for arm in ARM_ORDER}}
         print(f"[trajectories] wrote trajectory_{name}.png")
-    os.makedirs(LOG_DIR, exist_ok=True)
-    out = os.path.join(LOG_DIR, f"trajectories_{pick}.json")
+    os.makedirs(cfg.LOG_DIR, exist_ok=True)
+    out = os.path.join(cfg.LOG_DIR, f"trajectories_{pick}.json")
     with open(out, "w") as f:
         json.dump(record, f, default=float)
     print(f"[trajectories] data in {out}")

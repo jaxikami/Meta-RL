@@ -11,12 +11,14 @@ from metarl.agent.common import device
 
 # Options that no longer exist but that older checkpoints still store, with
 # the value that means "not used".
-RETIRED_NET_KEYS = {"oracle_task": False}
+RETIRED_NET_KEYS = {"oracle_task": False, "use_film": True, "layer_norm": True,
+                    "residual": True, "obs_norm": True,
+                    "encoder_layer_norm": True, "encoder_delta": True,
+                    "encoder_recurrent": True}
 
 # net_config entries that describe only what a context agent adds; compared
 # only when both sides have context, so saferl stays a warm-start source.
-ENCODER_NET_KEYS = ("encoder_layer_norm", "encoder_delta", "adapt_gate",
-                    "task_context_dim", "encoder_recurrent", "encoder_hidden",
+ENCODER_NET_KEYS = ("adapt_gate", "task_context_dim", "encoder_hidden",
                     "latent_dim")
 
 
@@ -40,41 +42,29 @@ def _net_mismatch(stored, mine, compare_encoder):
     return sorted(k for k in keys if stored.get(k) != mine.get(k))
 
 
-def _film_padded(src, dst, where, z_dim, appended=0):
+def _film_padded(src, dst, where, z_dim):
     """Fit a source state dict to ``dst``'s shapes for a warm start.
 
     A FiLM projection WEIGHT reads the conditioning vector, whose first
     ``z_dim`` entries are the latent: those columns come back as zeros, so
     every layer keeps the source's modulation for any z, and the rest (the
-    critics' task descriptor and privileged state) is copied. A source whose
-    conditioning lacks ``appended`` trailing entries (a critic from before the
-    privileged state carried the Lagrange multipliers) is copied in front of
-    zeros for them, so it conditions as before until they are learned. A FiLM
-    weight of any other width comes back all zeros.
+    critics' task descriptor and privileged state) is copied.
 
     Raises:
-        ValueError: On a missing key or any other shape mismatch.
+        ValueError: On a missing key or a different shape.
     """
     out = {}
     for k, v in dst.items():
         if k not in src:
             raise ValueError(f"{where}: no tensor {k!r}")
         s = src[k]
-        film = ".films." in f".{k}" and k.endswith(".proj.weight")
-        if s.shape == v.shape:
-            out[k] = s
-            if film:
-                out[k] = s.clone()
-                out[k][:, :z_dim] = 0.0
-        elif (film and appended > 0 and s.shape[0] == v.shape[0]
-              and s.shape[1] + appended == v.shape[1]):
-            out[k] = torch.zeros_like(v)
-            out[k][:, z_dim:s.shape[1]] = s[:, z_dim:]
-        elif film:
-            out[k] = torch.zeros_like(v)
-        else:
+        if s.shape != v.shape:
             raise ValueError(f"{where}: {k!r} has shape {tuple(s.shape)}, "
                              f"this agent needs {tuple(v.shape)}")
+        out[k] = s
+        if ".films." in f".{k}" and k.endswith(".proj.weight"):
+            out[k] = s.clone()
+            out[k][:, :z_dim] = 0.0
     return out
 
 
@@ -90,19 +80,12 @@ class CheckpointMixin:
             "critic_target": self.critic_target.state_dict(),
             "log_alpha": self.log_alpha.detach().cpu(),
             "use_context": self.use_context,
-            "use_film": self.use_film,
             "net": dict(self.net_config),
-            "aux_mode": "none" if self.aux is None else "task",
-            "aux_sample_frac": self.aux_sample_frac,
-            "use_safeguard": self.use_safeguard,
+            "use_safeguard": self.use_mask,
             "uses_apn": self.apn is not None,
-            "apn_hard_project": self.apn_hard_project,
-            "critic_task_context": self.critic_task_context,
-            "critic_privileged_dim": self.critic_privileged_dim,
+            "ret_rms": (float(self.ret_rms.mean), float(self.ret_rms.var),
+                        float(self.ret_rms.count)),
         }
-        if self.ret_rms is not None:
-            ckpt["ret_rms"] = (float(self.ret_rms.mean), float(self.ret_rms.var),
-                               float(self.ret_rms.count))
         if self.use_context:
             ckpt["encoder"] = self.encoder.state_dict()
         if self.aux is not None:
@@ -121,29 +104,25 @@ class CheckpointMixin:
             ckpt["apn_kinetic"] = self.kinetic.state_dict()
         torch.save(ckpt, path)
 
-    def _restore_kinetic(self, path, ckpt):
+    def _restore_kinetic(self, ckpt):
         """Install a checkpoint's refined KineticNet, if both sides have one."""
         if self.kinetic is None or "apn_kinetic" not in ckpt:
             return
         self.install_kinetic(ckpt["apn_kinetic"])
 
     def _restore_alpha_and_ret_rms(self, ckpt):
-        """Restore the temperature and, if both sides have one, the reward scaler."""
+        """Restore the temperature and the reward scaler."""
         with torch.no_grad():
             self.log_alpha.copy_(ckpt["log_alpha"].to(device))
-        if "ret_rms" in ckpt and self.ret_rms is not None:
-            mean, var, count = ckpt["ret_rms"]
-            self.ret_rms.mean = float(mean)
-            self.ret_rms.var = float(var)
-            self.ret_rms.count = float(min(count, self.ret_rms.max_count))
+        mean, var, count = ckpt["ret_rms"]
+        self.ret_rms.mean = float(mean)
+        self.ret_rms.var = float(var)
+        self.ret_rms.count = float(min(count, self.ret_rms.max_count))
 
-    def _safety_flag_mismatches(self, ckpt, keys):
+    def _safety_flag_mismatches(self, ckpt):
         """(key, checkpoint value, this agent's) for each safety flag that differs."""
-        have = {"use_safeguard": self.use_safeguard,
-                "uses_apn": self.apn is not None,
-                "apn_hard_project": self.apn_hard_project}
-        return [(k, ckpt[k], have[k]) for k in keys
-                if ckpt.get(k) is not None and bool(ckpt[k]) != bool(have[k])]
+        have = {"use_safeguard": self.use_mask, "uses_apn": self.apn is not None}
+        return [(k, ckpt[k], v) for k, v in have.items() if ckpt[k] != v]
 
     @staticmethod
     def _torch_load_safe(path):
@@ -171,15 +150,11 @@ class CheckpointMixin:
                 + (". The plant's observations or the network architecture "
                    "changed after it was trained; only retraining fixes this."
                    if layout else
-                   ". Retrain that arm, or set the NET_* constants in "
-                   "metarl/training/config.py to match."))
+                   ". Retrain that arm, or set NET in "
+                   "metarl/agent/common.py to match."))
 
     def load(self, path):
         """Restore a checkpoint into an identically constructed agent.
-
-        The one difference tolerated is what the critics are conditioned on;
-        their input width differs, so they are left as they are (acting and
-        evaluation read only the actor and the encoder).
 
         Raises:
             ValueError: On a different architecture or observation layout, or
@@ -188,28 +163,13 @@ class CheckpointMixin:
         ckpt = self._torch_load_safe(path)
         self._check_net(path, ckpt, "load")
         self.actor.load_state_dict(ckpt["actor"])
-        stored_ctc = bool(ckpt.get("critic_task_context", False))
-        stored_cpd = int(ckpt.get("critic_privileged_dim", 0))
-        if (stored_ctc == self.critic_task_context
-                and stored_cpd == self.critic_privileged_dim):
-            self.critic.load_state_dict(ckpt["critic"])
-            self.critic_target.load_state_dict(ckpt["critic_target"])
-        else:
-            print(f"[info] {path}: its critics were conditioned differently "
-                  f"(task={stored_ctc}, plant state={stored_cpd} ch); critics "
-                  f"not loaded (acting and evaluation use only the actor and "
-                  f"encoder)")
+        self.critic.load_state_dict(ckpt["critic"])
+        self.critic_target.load_state_dict(ckpt["critic_target"])
         self._restore_alpha_and_ret_rms(ckpt)
         if self.use_context and "encoder" in ckpt:
             self.encoder.load_state_dict(ckpt["encoder"])
         if self.aux is not None and "aux" in ckpt:
-            mine = self.aux.state_dict()
-            if all(k in ckpt["aux"] and ckpt["aux"][k].shape == v.shape
-                   for k, v in mine.items()):
-                self.aux.load_state_dict(ckpt["aux"])
-            else:
-                print(f"[info] {path}: its aux head predicts a different "
-                      f"target width; aux head not loaded")
+            self.aux.load_state_dict(ckpt["aux"])
         if self.fault_head is not None and "fault_head" in ckpt:
             self.fault_head.load_state_dict(ckpt["fault_head"])
         if self.adapt_gate:
@@ -227,9 +187,8 @@ class CheckpointMixin:
                 print(f"[info] adopting checkpoint gate_sharpness={stored} "
                       f"(was {self.gate_sharpness})")
                 self.gate_sharpness = float(stored)
-        self._restore_kinetic(path, ckpt)
-        for key, want, have in self._safety_flag_mismatches(
-                ckpt, ("use_safeguard", "uses_apn", "apn_hard_project")):
+        self._restore_kinetic(ckpt)
+        for key, want, have in self._safety_flag_mismatches(ckpt):
             print(f"[!] {path}: checkpoint has {key}={want} but this agent "
                   f"was built with {key}={have}. The arm's safety stack "
                   f"does not match its weights.")
@@ -275,44 +234,39 @@ class CheckpointMixin:
                  if ps], lr=lr)
         return trainable
 
-    def warm_start_from(self, path, decay_to_source=False):
+    def warm_start_from(self, path):
         """Start from another agent's trained policy and critics.
 
         Loads the actor, both critics and the target critic, the temperature,
         the reward scaler, the observation statistics and the APN's refined
         KineticNet of a checkpoint with the same ``net_config`` (a
-        context-free agent's, whose encoder options are not compared). FiLM projection weights stay at zero, so this agent
-        acts exactly as the source for every z until training grows them.
+        context-free agent's encoder options are not compared). The FiLM
+        weights that read z stay at zero, so this agent acts exactly as the
+        source for every z until training grows them.
         With the gate, the loaded policy is also its frozen base.
 
         Args:
             path: Checkpoint written by ``save``.
-            decay_to_source: Decay the actor's weights toward the loaded ones.
 
         Raises:
             ValueError: On a different network architecture or observation
-                layout, or a mismatched tensor other than a FiLM weight.
+                layout.
         """
         ckpt = self._torch_load_safe(path)
         self._check_net(path, ckpt, "warm-start from")
-        # Privileged channels the source's critics did not read (appended at
-        # the end of their conditioning).
-        grown = max(0, self.critic_privileged_dim
-                    - int(ckpt.get("critic_privileged_dim", 0)))
         for key, module in (("actor", self.actor), ("critic", self.critic),
                             ("critic_target", self.critic_target)):
             module.load_state_dict(_film_padded(
                 ckpt[key], module.state_dict(), f"{path} [{key}]",
-                self._z_dim, appended=grown if key != "actor" else 0))
+                self._z_dim))
         self._restore_alpha_and_ret_rms(ckpt)
-        self._restore_kinetic(path, ckpt)
-        for key, want, have in self._safety_flag_mismatches(
-                ckpt, ("use_safeguard", "uses_apn")):
+        self._restore_kinetic(ckpt)
+        for key, want, have in self._safety_flag_mismatches(ckpt):
             print(f"[info] warm start from {path}: the source ran with "
                   f"{key}={want}, this agent runs with {key}={have}")
-        self._actor_decay_ref = (
-            {id(p): p.detach().clone() for p in self.actor.parameters()}
-            if decay_to_source else None)
+        # From now on, weight decay pulls the actor toward these weights.
+        self._actor_decay_ref = {id(p): p.detach().clone()
+                                 for p in self.actor.parameters()}
         # The source's per-reactor history stays as it was trained: the base
         # policy reads the same features, and this arm adapts through z.
         self.history_frozen = True

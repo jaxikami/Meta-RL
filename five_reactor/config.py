@@ -8,7 +8,6 @@ import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 import five_reactor  # noqa: F401  (selects the layout before metarl loads)
-from metarl.training.config import EVAL_EPISODES, LOG_DIR, PLOT_DIR  # noqa: F401
 
 # Two arms, identical but for what they are told in training. meta5 knows
 # the change: every training episode carries it, its magnitude drawn from the

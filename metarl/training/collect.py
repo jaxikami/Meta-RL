@@ -4,10 +4,8 @@
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import (SEED, UPDATES_PER_ITER, BATCH_SIZE,
-                                    MIN_BUFFER, CONTEXT_SIZE, HELDOUT_WORKERS,
-                                    COLLECT_IN_WORKERS)
-from metarl.training.fault_config import META_FAULT_PATTERNS
+from metarl.training import config as cfg
+from metarl.training import fault_config as fault_cfg
 from metarl.training.tasks import draw_mismatch, maybe_schedule_disturbance
 from metarl.training.rollouts import collect_rollout, ingest_episode_record
 from metarl.training.workers import RolloutPool
@@ -25,14 +23,14 @@ class Collector:
     def __init__(self, env, agent, replay, spec, draw_task, strat, rng, pool):
         self.env, self.agent, self.replay = env, agent, replay
         self.multitask = spec.multitask
-        self.patterns = META_FAULT_PATTERNS if spec.multitask else None
+        self.patterns = fault_cfg.META_FAULT_PATTERNS if spec.multitask else None
         # A multi-task arm's plant runs a mismatch in META_MISMATCH_PROB of
         # its episodes, drawn from its own stream so the faults' stay as they
         # were.
-        self.mismatch_rng = (np.random.default_rng(SEED + 5)
+        self.mismatch_rng = (np.random.default_rng(cfg.SEED + 5)
                              if self.multitask else None)
         self.draw_task, self.strat, self.rng = draw_task, strat, rng
-        self.job_rng = np.random.default_rng(SEED + 3)
+        self.job_rng = np.random.default_rng(cfg.SEED + 3)
         self.pool = pool
 
     def draw(self, tid):
@@ -85,17 +83,17 @@ class Collector:
 
 def open_workers(spec):
     """The held-out (and collection) worker pool, or None to run in-process."""
-    if HELDOUT_WORKERS <= 1:
+    if cfg.HELDOUT_WORKERS <= 1:
         return None
     try:
-        workers = RolloutPool(spec, HELDOUT_WORKERS)
+        workers = RolloutPool(spec, cfg.HELDOUT_WORKERS)
     except Exception as exc:                              # pragma: no cover
         print(f"  held-out checks: worker pool unavailable ({exc!r}); "
               f"running in-process")
         return None
-    print(f"  held-out checks: {HELDOUT_WORKERS} worker processes"
+    print(f"  held-out checks: {cfg.HELDOUT_WORKERS} worker processes"
           + ("; training episodes collected there too, during the "
-             "updates" if COLLECT_IN_WORKERS else ""))
+             "updates" if cfg.COLLECT_IN_WORKERS else ""))
     return workers
 
 
@@ -128,11 +126,11 @@ class Workers:
 def run_updates(agent, replay, meta_batch, train_actor=True):
     """One iteration's updates; returns the last one's diagnostics."""
     stats = None
-    for u in range(UPDATES_PER_ITER):
+    for u in range(cfg.UPDATES_PER_ITER):
         stats = agent.update(
-            replay, meta_batch=meta_batch, batch_size=BATCH_SIZE,
-            context_size=CONTEXT_SIZE, min_buffer=MIN_BUFFER,
-            want_stats=(u == UPDATES_PER_ITER - 1), train_actor=train_actor)
+            replay, meta_batch=meta_batch, batch_size=cfg.BATCH_SIZE,
+            context_size=cfg.CONTEXT_SIZE, min_buffer=cfg.MIN_BUFFER,
+            want_stats=(u == cfg.UPDATES_PER_ITER - 1), train_actor=train_actor)
     return stats
 
 

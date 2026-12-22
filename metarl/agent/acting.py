@@ -124,7 +124,7 @@ class ActingMixin:
         if not self.use_context:
             return
         self._sync_rollout()
-        reward_n = reward / self.ret_rms.std if self.ret_rms is not None else reward
+        reward_n = reward / self.ret_rms.std
         trans = self._flatten_transition(obs, act, reward_n, next_obs, alarms)
         trans_t = torch.as_tensor(
             trans, dtype=torch.float32, device=ROLLOUT_DEVICE).unsqueeze(0)
@@ -137,14 +137,14 @@ class ActingMixin:
     # ---------------------------------------------------------- safety mask
 
     def _stage_mask(self, obs):
-        """Structural action mask [..., action_dim], or None without safeguard."""
-        if not self.use_safeguard:
+        """Which actions the stage leaves free [..., action_dim]; None: no mask."""
+        if not self.use_mask:
             return None
         return PlantFermentationEnv.get_action_mask(obs[..., :self.obs_dim])
 
     def _apply_safety(self, obs, raw_squashed, mask=None):
         """Blend a raw action with the masked defaults."""
-        if not self.use_safeguard:
+        if not self.use_mask:
             return raw_squashed
         if mask is None:
             mask = self._stage_mask(obs)
@@ -256,13 +256,12 @@ class ActingMixin:
 
     def observe_rewards(self, rewards):
         """Update the reward scaler from freshly collected rewards only."""
-        if self.ret_rms is not None:
-            self.ret_rms.update(rewards)
+        self.ret_rms.update(rewards)
 
     def observe_obs(self, observations, next_observations=None):
         """Update the observation normalisers from freshly collected steps only."""
         moved = False
-        if self.obs_norm is not None and not self.obs_norm_frozen:
+        if not self.obs_norm_frozen:
             self.obs_norm.update(observations)
             moved = True
         if self.delta_norm is not None and next_observations is not None:

@@ -10,18 +10,7 @@ import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.faults import DISTURBANCE_INDEX_MAP
-from metarl.training.config import (HELDOUT_Z_MODE, POLICY_DIR,
-                                    EARLY_STOP_ENABLED, EARLY_STOP_MIN_ITERS,
-                                    EARLY_STOP_PATIENCE,
-                                    EARLY_STOP_MIN_REL_DELTA,
-                                    EARLY_STOP_REL_FLOOR, SELECT_MAX_VIOL,
-                                    SELECT_MAX_TAIL_VIOL,
-                                    EARLY_STOP_DIVERGE_FACTOR,
-                                    EARLY_STOP_DIVERGE_VIOL_FLOOR,
-                                    EARLY_STOP_DIVERGE_REL_DROP,
-                                    EARLY_STOP_DIVERGE_PATIENCE,
-                                    EARLY_STOP_DIVERGE_MIN_CHECKS,
-                                    SELECT_SMOOTH_CHECKS, META_GATE_BY_KIND)
+from metarl.training import config as cfg
 from metarl.training.arms import arm_paths
 from metarl.training.early_stopping import EarlyStopper
 from metarl.training.heldout import (blended_heldout_score, allowed_kinds,
@@ -50,8 +39,8 @@ class Selection:
         fewest gated violations.
         """
         gate_v, gate_w = ho["gate_violations"], ho["gate_viol_tail"]
-        mean_ok = gate_v <= SELECT_MAX_VIOL
-        tail_ok = gate_w <= SELECT_MAX_TAIL_VIOL
+        mean_ok = gate_v <= cfg.SELECT_MAX_VIOL
+        tail_ok = gate_w <= cfg.SELECT_MAX_TAIL_VIOL
         feasible = mean_ok and tail_ok
         if mean_ok and not tail_ok:
             self.tail_rejects += 1
@@ -68,21 +57,20 @@ class Selection:
         return better
 
 
-def early_stopper(max_viol=SELECT_MAX_VIOL, max_worst_viol=SELECT_MAX_TAIL_VIOL,
-                  patience=EARLY_STOP_PATIENCE):
-    """The early stopper, or None when ``EARLY_STOP_ENABLED`` is off."""
-    if not EARLY_STOP_ENABLED:
-        return None
+def early_stopper(max_viol=cfg.SELECT_MAX_VIOL,
+                  max_worst_viol=cfg.SELECT_MAX_TAIL_VIOL,
+                  patience=cfg.EARLY_STOP_PATIENCE):
+    """The early stopper with the study's settings."""
     return EarlyStopper(
-        min_checks=EARLY_STOP_MIN_ITERS, patience=patience,
-        min_rel_delta=EARLY_STOP_MIN_REL_DELTA, rel_floor=EARLY_STOP_REL_FLOOR,
+        min_checks=cfg.EARLY_STOP_MIN_ITERS, patience=patience,
+        min_rel_delta=cfg.EARLY_STOP_MIN_REL_DELTA, rel_floor=cfg.EARLY_STOP_REL_FLOOR,
         max_viol=max_viol, max_worst_viol=max_worst_viol,
-        diverge_factor=EARLY_STOP_DIVERGE_FACTOR,
-        diverge_viol_floor=EARLY_STOP_DIVERGE_VIOL_FLOOR,
-        diverge_rel_drop=EARLY_STOP_DIVERGE_REL_DROP,
-        diverge_patience=EARLY_STOP_DIVERGE_PATIENCE,
-        diverge_min_checks=EARLY_STOP_DIVERGE_MIN_CHECKS,
-        reward_smooth=SELECT_SMOOTH_CHECKS)
+        diverge_factor=cfg.EARLY_STOP_DIVERGE_FACTOR,
+        diverge_viol_floor=cfg.EARLY_STOP_DIVERGE_VIOL_FLOOR,
+        diverge_rel_drop=cfg.EARLY_STOP_DIVERGE_REL_DROP,
+        diverge_patience=cfg.EARLY_STOP_DIVERGE_PATIENCE,
+        diverge_min_checks=cfg.EARLY_STOP_DIVERGE_MIN_CHECKS,
+        reward_smooth=cfg.SELECT_SMOOTH_CHECKS)
 
 
 class HeldoutChecks:
@@ -99,10 +87,10 @@ class HeldoutChecks:
         last: The latest check's result (NaN fields before the first).
     """
 
-    def __init__(self, spec, env, agent, tasks, ref_score, gate_skip, workers,
+    def __init__(self, spec, env, agent, tasks, ref_score, exempt, workers,
                  log):
         self.spec, self.env, self.agent = spec, env, agent
-        self.tasks, self.ref_score, self.gate_skip = tasks, ref_score, gate_skip
+        self.tasks, self.ref_score, self.exempt = tasks, ref_score, exempt
         self.workers, self.log = workers, log
         self.best_path = arm_paths(spec)[1]
         self.best = Selection()
@@ -111,8 +99,8 @@ class HeldoutChecks:
             "gate_viol_tail")}
         # The last selectable checks: selection and early stopping read their
         # mean score.
-        self.recent = deque(maxlen=max(1, SELECT_SMOOTH_CHECKS))
-        self.by_kind = (META_GATE_BY_KIND and spec.multitask
+        self.recent = deque(maxlen=max(1, cfg.SELECT_SMOOTH_CHECKS))
+        self.by_kind = (cfg.META_GATE_BY_KIND and spec.multitask
                         and ref_score is not None and agent.adapt_gate
                         and agent.fault_head is not None)
         if spec.warm_start:
@@ -120,11 +108,11 @@ class HeldoutChecks:
         if self.by_kind:
             print("  gate per fault kind: it opens only for the kinds on which "
                   "the corrected policy beat the reference at the last "
-                  f"{SELECT_SMOOTH_CHECKS} checks")
+                  f"{cfg.SELECT_SMOOTH_CHECKS} checks")
 
     def _save_best(self, allow=None):
         """Save the agent as the selected checkpoint, its gate limited to ``allow``."""
-        os.makedirs(POLICY_DIR, exist_ok=True)
+        os.makedirs(cfg.POLICY_DIR, exist_ok=True)
         self.agent.set_gate_kinds(allow)
         try:
             self.agent.save(self.best_path)
@@ -147,9 +135,9 @@ class HeldoutChecks:
         """One held-out check of the agent as it is."""
         def run(pool=None):
             return blended_heldout_score(
-                self.env, self.agent, self.tasks, z_mode=HELDOUT_Z_MODE,
+                self.env, self.agent, self.tasks,
                 disturbed=self.spec.multitask, pool=pool,
-                gate_skip=self.gate_skip)
+                exempt=self.exempt)
         return self.workers.call("held-out", run, run)
 
     def _limit_gate(self, it, ho, held):

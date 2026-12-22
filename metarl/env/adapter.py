@@ -73,7 +73,7 @@ class MetaPlantMixin(FaultTrackingMixin):
         self._pre_M = np.zeros(n)
         self._pre_titer = np.zeros(n)
         # The environment carries its Lagrange multipliers across episodes;
-        # True zeroes them at every reset (RESET_LAMBDAS_PER_EPISODE).
+        # True zeroes them at every reset, as this study does.
         self.reset_lambdas_per_episode = False
         # Optional biorefinery POMDP sensor wrapper (PLANT_POMDP=1).
         self.pomdp = False

@@ -8,7 +8,7 @@ from collections import deque
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import TIME_BUDGET_H
+from metarl.training import config as cfg
 
 
 # The time budget counts from the start of the process, like a cluster job's
@@ -19,9 +19,9 @@ _PROCESS_START = time.monotonic()
 def time_budget_stop():
     """The stop reason once this process has used its PLANT_TIME_BUDGET_H,
     else an empty string."""
-    if (TIME_BUDGET_H > 0
-            and time.monotonic() - _PROCESS_START > TIME_BUDGET_H * 3600.0):
-        return f"time budget of {TIME_BUDGET_H:g} h reached (PLANT_TIME_BUDGET_H)"
+    if (cfg.TIME_BUDGET_H > 0
+            and time.monotonic() - _PROCESS_START > cfg.TIME_BUDGET_H * 3600.0):
+        return f"time budget of {cfg.TIME_BUDGET_H:g} h reached (PLANT_TIME_BUDGET_H)"
     return ""
 
 

@@ -19,7 +19,7 @@
     eval_rows          its episodes and per-scenario metrics
     eval_stats         paired verdicts, tiers, corrected tests
     eval_report        the printed report
-    z_informativeness  the latent gate
+    z_informativeness  the z test
     metrics            separability, gate openings, paired statistics
     plots              figures
     trajectories       schedule and control charts

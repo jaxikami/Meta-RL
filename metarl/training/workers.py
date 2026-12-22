@@ -67,17 +67,16 @@ def _collect_job(job):
 
 def _rollout_job(job):
     """Run ``branched_rollouts`` for one task inside a worker process."""
-    arm, weights, task, faults, onset, z_mode, index = job
+    arm, weights, task, faults, onset, index = job
     env, agent = _worker_agent(arm, weights)
-    return branched_rollouts(env, agent, task, faults, onset, z_mode,
-                             index=index)
+    return branched_rollouts(env, agent, task, faults, onset, index=index)
 
 
 def _scenario_job(job):
     """Run ``scenario_rollouts`` for one task inside a worker process."""
-    arm, weights, task, schedules, z_mode, index, traced = job
+    arm, weights, task, schedules, index, traced = job
     env, agent = _worker_agent(arm, weights)
-    rows = scenario_rollouts(env, agent, task, schedules, z_mode, index=index)
+    rows = scenario_rollouts(env, agent, task, schedules, index=index)
     return [r if keep else {k: v for k, v in r.items() if k not in TRACE_FIELDS}
             for r, keep in zip(rows, traced)]
 
@@ -121,14 +120,14 @@ class RolloutPool:
             raise ValueError("this pool has no default arm: pass one")
         return name
 
-    def run(self, agent, tasks, faults, onset, z_mode, arm=None):
+    def run(self, agent, tasks, faults, onset, arm=None):
         """Run ``branched_rollouts`` for every task with ``agent``'s weights."""
         weights = agent.rollout_weights()
-        jobs = [(self._arm(arm), weights, t, tuple(faults),
-                 onset, z_mode, i) for i, t in enumerate(tasks)]
+        jobs = [(self._arm(arm), weights, t, tuple(faults), onset, i)
+                for i, t in enumerate(tasks)]
         return list(self._ex.map(_rollout_job, jobs))
 
-    def scenarios_async(self, agent, tasks, schedules, z_mode, traced=None,
+    def scenarios_async(self, agent, tasks, schedules, traced=None,
                         arm=None):
         """Start ``scenario_rollouts`` of every task with ``agent``'s weights.
 
@@ -144,7 +143,7 @@ class RolloutPool:
         traced = (True,) * len(schedules) if traced is None else tuple(traced)
         return [self._ex.submit(_scenario_job,
                                 (self._arm(arm), weights, t, list(schedules),
-                                 z_mode, i, traced))
+                                 i, traced))
                 for i, t in enumerate(tasks)]
 
     def collect_async(self, agent, jobs, arm=None):

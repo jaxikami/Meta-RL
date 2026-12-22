@@ -5,8 +5,7 @@ import json
 import os
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import (SEED, EVAL_EPISODES, EVAL_SHARED_SHIELD,
-                                    LOG_DIR)
+from metarl.training import config as cfg
 from metarl.training.arms import (ARMS, ARM_ORDER, arm_paths, _build_agent,
                                   _load_preferring_best)
 from metarl.training.tasks import seed_everything, make_arm_env
@@ -35,7 +34,7 @@ def evaluate():
     Returns:
         The full results dict, also written to ``eval.json``.
     """
-    seed_everything(SEED)
+    seed_everything(cfg.SEED)
     arms = ARM_ORDER
     envs, agents = {}, {}
     for name in arms:
@@ -47,7 +46,7 @@ def evaluate():
     _share_shield(agents)
     env = envs[arms[-1]]
 
-    id_tasks, ood_tasks = eval_task_pools(EVAL_EPISODES)
+    id_tasks, ood_tasks = eval_task_pools(cfg.EVAL_EPISODES)
     scenarios = eval_scenarios(id_tasks, ood_tasks, env.max_steps // 2,
                                env.max_steps)
     rows = _scenario_rows(envs, agents, arms, scenario_groups(scenarios),
@@ -67,17 +66,17 @@ def evaluate():
     if "meta" in agents and agents["meta"].use_context:
         z_sens = actor_z_sensitivity(agents["meta"], id_tasks[0])
     summary = _eval_summary(results, arms, z_actor_sens=z_sens)
-    summary["shared_shield"] = EVAL_SHARED_SHIELD
+    summary["shared_shield"] = cfg.EVAL_SHARED_SHIELD
     summary["tiers"] = _tier_summary(
         results, summary, {n: sc["tier"] for n, sc in scenarios.items()})
     summary["corrected"] = _corrected_summary(results, summary["tiers"])
     _print_eval(results, summary)
-    os.makedirs(LOG_DIR, exist_ok=True)
-    with open(os.path.join(LOG_DIR, "eval.json"), "w") as f:
+    os.makedirs(cfg.LOG_DIR, exist_ok=True)
+    with open(os.path.join(cfg.LOG_DIR, "eval.json"), "w") as f:
         json.dump(results, f, indent=2, default=_json_default)
-    with open(os.path.join(LOG_DIR, "eval_summary.json"), "w") as f:
+    with open(os.path.join(cfg.LOG_DIR, "eval_summary.json"), "w") as f:
         json.dump(summary, f, indent=2, default=_json_default)
-    print(f"\nwrote {os.path.join(LOG_DIR, 'eval.json')} and eval_summary.json")
+    print(f"\nwrote {os.path.join(cfg.LOG_DIR, 'eval.json')} and eval_summary.json")
     plot_eval(results, summary["tiers"])
     plot_training_curves()
     return results
@@ -85,7 +84,7 @@ def evaluate():
 
 def _share_shield(agents):
     """Give every arm ``EVAL_SHARED_SHIELD``'s refined KineticNet (None: own)."""
-    src = EVAL_SHARED_SHIELD
+    src = cfg.EVAL_SHARED_SHIELD
     if src is None:
         return
     if src not in agents or agents[src].kinetic is None:
@@ -105,8 +104,8 @@ def report_eval():
     Reads ``eval.json`` and the tiers of ``eval_summary.json``, prints
     ``_print_corrected`` and writes its numbers into the summary.
     """
-    res_path = os.path.join(LOG_DIR, "eval.json")
-    sum_path = os.path.join(LOG_DIR, "eval_summary.json")
+    res_path = os.path.join(cfg.LOG_DIR, "eval.json")
+    sum_path = os.path.join(cfg.LOG_DIR, "eval_summary.json")
     with open(res_path) as f:
         results = json.load(f)
     with open(sum_path) as f:

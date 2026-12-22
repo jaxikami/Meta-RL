@@ -15,17 +15,7 @@ except ImportError:                                    # pragma: no cover
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import nominal_task, sample_task
 from metarl.agent.replay import MultiTaskReplayBuffer
-from metarl.training.config import (SEED, N_TRAIN_TASKS, META_ITERATIONS,
-                                    COLLECT_EPISODES_PER_ITER,
-                                    META_COLLECT_EPISODES_PER_ITER, META_BATCH,
-                                    WARMUP_EPISODES_PER_TASK,
-                                    HELDOUT_EVAL_EVERY, HELDOUT_EVAL_TASKS,
-                                    HELDOUT_TASK_SEED, POLICY_DIR,
-                                    META_KL_LAMBDA, KL_ANNEAL_ITERS,
-                                    HELDOUT_WARMUP_EVAL_EVERY,
-                                    COLLECT_IN_WORKERS, META_MIN_ACTOR_ITERS,
-                                    SCRATCH_MIN_ITERS, META_Z_ONLY_ADAPT,
-                                    META_ACTOR_ES, META_ES_ITERS)
+from metarl.training import config as cfg
 from metarl.training.arms import arm_paths, get_arm, _build_agent, warm_sources
 from metarl.training.early_stopping import time_budget_stop
 from metarl.training.tasks import (seed_everything, make_arm_env,
@@ -37,7 +27,7 @@ from metarl.training.es import es_step, start_es
 from metarl.training.logs import _write_log, log_update, new_log
 from metarl.training.selection import HeldoutChecks, early_stopper
 from metarl.training.train_report import postfix, print_header, print_summary
-from metarl.training.warm_start import (gate_skip_branches, source_score,
+from metarl.training.warm_start import (exempt_checks, source_score,
                                         training_shield, warm_start)
 from metarl.training.plots import plot_training_curves
 
@@ -77,17 +67,16 @@ def _train(arm, iterations=None, early_stop=True):
     """
     spec = get_arm(arm)
     label = spec.label
-    n_iters = META_ITERATIONS if iterations is None else int(iterations)
-    n_collect = (META_COLLECT_EPISODES_PER_ITER if spec.multitask
-                 else COLLECT_EPISODES_PER_ITER)
-    seed_everything(SEED)
+    n_iters = cfg.META_ITERATIONS if iterations is None else int(iterations)
+    n_collect = (cfg.META_COLLECT_EPISODES_PER_ITER if spec.multitask
+                 else cfg.COLLECT_EPISODES_PER_ITER)
+    seed_everything(cfg.SEED)
     env = make_arm_env(spec)
     agent = _build_agent(env, spec, train_apn_if_missing=True)
-    replay = MultiTaskReplayBuffer(env.stateDim, env.actionDim,
-                                   priv_dim=agent.critic_privileged_dim)
-    pool = (make_task_pool(N_TRAIN_TASKS, seed=0) if spec.multitask
+    replay = MultiTaskReplayBuffer(env.stateDim, env.actionDim)
+    pool = (make_task_pool(cfg.N_TRAIN_TASKS, seed=0) if spec.multitask
             else [nominal_task()])
-    task_rng = np.random.default_rng(SEED + 2)
+    task_rng = np.random.default_rng(cfg.SEED + 2)
 
     def draw_task(tid):
         """The task for one training episode stored in bucket ``tid``.
@@ -103,31 +92,31 @@ def _train(arm, iterations=None, early_stop=True):
     training_shield(spec, agent)
     ref_score = (source_score(spec, env, src, heldout)
                  if spec.warm_start else None)
-    gate_skip = gate_skip_branches(spec, ref_score)
-    log = new_log(spec, gate_skip, src, ref_score)
+    exempt = exempt_checks(spec, ref_score)
+    log = new_log(spec, exempt, src, ref_score)
 
     rollout_pool = open_workers(spec)
     collector = Collector(env, agent, replay, spec, draw_task,
-                          MagnitudeStratifier(), np.random.default_rng(SEED + 1),
-                          rollout_pool if COLLECT_IN_WORKERS else None)
+                          MagnitudeStratifier(), np.random.default_rng(cfg.SEED + 1),
+                          rollout_pool if cfg.COLLECT_IN_WORKERS else None)
     workers = Workers(rollout_pool, collector)
     collector.finish(collector.start(
         [tid for tid in range(len(pool))
-         for _ in range(WARMUP_EPISODES_PER_TASK)]))
+         for _ in range(cfg.WARMUP_EPISODES_PER_TASK)]))
     stopper = early_stopper() if early_stop else None
-    checks = HeldoutChecks(spec, env, agent, heldout, ref_score, gate_skip,
+    checks = HeldoutChecks(spec, env, agent, heldout, ref_score, exempt,
                            workers, log)
     # The FiLM weights learn by ES after the warm-up (META_ACTOR_ES).
-    es_on = (META_ACTOR_ES and spec.use_context and bool(spec.warm_start)
-             and META_Z_ONLY_ADAPT)
-    es, es_rng = None, np.random.default_rng(SEED + 12)
-    min_stop_it = (actor_warmup + META_MIN_ACTOR_ITERS if spec.warm_start
-                   else SCRATCH_MIN_ITERS)
+    es_on = (cfg.META_ACTOR_ES and spec.use_context and bool(spec.warm_start)
+             and cfg.META_Z_ONLY_ADAPT)
+    es, es_rng = None, np.random.default_rng(cfg.SEED + 12)
+    min_stop_it = (actor_warmup + cfg.META_MIN_ACTOR_ITERS if spec.warm_start
+                   else cfg.SCRATCH_MIN_ITERS)
     reward_hist, viol_hist = [], []
     final_path = arm_paths(spec)[0]
 
     def save_run():
-        os.makedirs(POLICY_DIR, exist_ok=True)
+        os.makedirs(cfg.POLICY_DIR, exist_ok=True)
         agent.save(final_path)
         _write_log(log, label)
 
@@ -135,7 +124,7 @@ def _train(arm, iterations=None, early_stop=True):
     show = getattr(pbar, "set_postfix", lambda *a, **kw: None)
     for it in pbar:
         if spec.use_context:
-            agent.kl_lambda = META_KL_LAMBDA * min(1.0, it / KL_ANNEAL_ITERS)
+            agent.kl_lambda = cfg.META_KL_LAMBDA * min(1.0, it / cfg.KL_ANNEAL_ITERS)
         held = it <= actor_warmup
         stats = None
         if es_on and not held:
@@ -153,13 +142,13 @@ def _train(arm, iterations=None, early_stop=True):
                 collector, [int(np.random.randint(len(pool)))
                             for _ in range(n_collect)],
                 lambda: run_updates(agent, replay,
-                                    META_BATCH if spec.multitask else 1,
+                                    cfg.META_BATCH if spec.multitask else 1,
                                     train_actor=not held and not es_on))
             reward_hist += [r for r, _ in episodes]
             viol_hist += [v for _, v in episodes]
 
         stop, reason = False, ""
-        every = HELDOUT_WARMUP_EVAL_EVERY if held else HELDOUT_EVAL_EVERY
+        every = cfg.HELDOUT_WARMUP_EVAL_EVERY if held else cfg.HELDOUT_EVAL_EVERY
         if it == 1 or it == actor_warmup or it % every == 0:
             ho, score = checks.run(it, held)
             if stopper is not None and (it == 1 or not held):
@@ -168,8 +157,8 @@ def _train(arm, iterations=None, early_stop=True):
                     ho["gate_viol_tail"], score)
                 if stop and it < min_stop_it and reason.startswith("plateaued"):
                     stop = False
-        if not stop and es_on and it - actor_warmup >= META_ES_ITERS:
-            stop, reason = True, f"ES budget ({META_ES_ITERS} iterations)"
+        if not stop and es_on and it - actor_warmup >= cfg.META_ES_ITERS:
+            stop, reason = True, f"ES budget ({cfg.META_ES_ITERS} iterations)"
         if not stop:
             reason = time_budget_stop()
             stop = bool(reason)
@@ -192,7 +181,7 @@ def _train(arm, iterations=None, early_stop=True):
     workers.close()
     save_run()
     plot_training_curves()
-    print_summary(spec, agent, checks.best, ref_score, gate_skip, log,
+    print_summary(spec, agent, checks.best, ref_score, exempt, log,
                   checks.last)
     return agent
 
@@ -201,7 +190,7 @@ def _heldout_tasks():
     """The held-out tasks: random ones, then the most overflow-prone draws."""
     corner = make_corner_tasks()
     if corner:
-        print(f"  held-out pool: {HELDOUT_EVAL_TASKS} random + {len(corner)} "
+        print(f"  held-out pool: {cfg.HELDOUT_EVAL_TASKS} random + {len(corner)} "
               f"corner (risk " + ", ".join(f"{corner_risk(t):.2f}" for t in corner)
               + ")")
-    return make_task_pool(HELDOUT_EVAL_TASKS, seed=HELDOUT_TASK_SEED) + corner
+    return make_task_pool(cfg.HELDOUT_EVAL_TASKS, seed=cfg.HELDOUT_TASK_SEED) + corner

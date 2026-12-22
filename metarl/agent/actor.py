@@ -25,19 +25,13 @@ class TanhGaussianActor(nn.Module):
     ``history_window`` (the update).
 
     Attributes:
-        latent_dim: Width of the latent conditioning variable.
-        use_film: Whether z modulates hidden features or is concatenated.
         n_reactors: Number of reactor tokens.
         history: The per-reactor history module.
     """
 
-    def __init__(self, obs_dim, action_dim, latent_dim, hidden=256, depth=3,
-                 use_film=True, layer_norm=True, residual=False,
-                 obs_norm=None, history_hidden=256, history_layers=2,
-                 attn_dim=64, attn_heads=4, skip_dim=128):
+    def __init__(self, obs_dim, action_dim, latent_dim, obs_norm, net):
+        """``net``: the sizes in ``agent.common.NET``."""
         super().__init__()
-        self.latent_dim = latent_dim
-        self.use_film = use_film
         self.obs_norm = obs_norm
         self.obs_dim = int(obs_dim)
         self.n_reactors = N_REACTORS
@@ -45,18 +39,15 @@ class TanhGaussianActor(nn.Module):
         if self.per * N_REACTORS != int(action_dim):
             raise ValueError(f"action_dim {action_dim} is not a whole number "
                              f"of actions per reactor")
-        if obs_norm is None:
-            self.in_norm = nn.LayerNorm(obs_dim)
-        self.history = ReactorHistory(history_hidden, history_layers,
-                                      attn_dim, attn_heads, skip_dim)
-        self.trunk = MLPTrunk(self.history.out_dim, hidden, depth, latent_dim,
-                              use_film=use_film, layer_norm=layer_norm,
-                              residual=residual)
+        self.history = ReactorHistory(
+            net["history_hidden"], net["history_layers"],
+            net["history_attn_dim"], net["history_attn_heads"],
+            net["history_skip"])
+        hidden = net["actor_hidden"]
+        self.trunk = MLPTrunk(self.history.out_dim, hidden, net["depth"],
+                              latent_dim)
         self.mean_head = nn.Linear(hidden, self.per)
         self.log_std_head = nn.Linear(hidden, self.per)
-
-    def _norm(self, obs):
-        return self.in_norm(obs) if self.obs_norm is None else self.obs_norm(obs)
 
     def initial_state(self, batch, device=None):
         """The history state at an episode start."""
@@ -64,11 +55,11 @@ class TanhGaussianActor(nn.Module):
 
     def history_step(self, obs, h):
         """Fold observations [B, obs_dim]; returns (features, new state)."""
-        return self.history.step(self.history.tokens(self._norm(obs)), h)
+        return self.history.step(self.history.tokens(self.obs_norm(obs)), h)
 
     def history_window(self, obs_rows, reset, hi, empty, obs, next_obs):
         """``ReactorHistory.window`` over observation rows [K, R, obs_dim]."""
-        tok = lambda o: self.history.tokens(self._norm(o))   # noqa: E731
+        tok = lambda o: self.history.tokens(self.obs_norm(o))   # noqa: E731
         return self.history.window(tok(obs_rows), reset, hi, empty, tok(obs),
                                    tok(next_obs))
 

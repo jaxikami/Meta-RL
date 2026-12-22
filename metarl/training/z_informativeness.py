@@ -1,4 +1,4 @@
-"""The latent gate: does the meta arm's z carry task information it acts on?"""
+"""The z test: does meta's z say what is wrong, and do its actions follow it?"""
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import json
@@ -10,12 +10,7 @@ import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.fault_tracking import CONSEQUENCE_ONLY_FAULTS
-from metarl.training.config import (SEED, Z_INFORM_MIN_SNR,
-                                    Z_INFORM_MIN_ACTION_DELTA,
-                                    Z_INFORM_MIN_PRIOR_SENS,
-                                    Z_INFORM_MIN_METRIC_SPREAD,
-                                    Z_INFORM_EPISODES, Z_INFORM_PROBE_STATES,
-                                    Z_INFORM_DISTURBANCES, LOG_DIR)
+from metarl.training import config as cfg
 from metarl.training.arms import (ARMS, BEST_META_PATH, META_PATH,
                                   _build_agent, _load_preferring_best)
 from metarl.training.tasks import seed_everything, make_arm_env, make_task_pool
@@ -103,7 +98,7 @@ def _free_gap(a1, a2, free):
     return float((np.abs(a1 - a2) * free).sum() / n) if n > 0 else float("nan")
 
 
-def actor_z_sensitivity(agent, task, n_states=Z_INFORM_PROBE_STATES, seed=0):
+def actor_z_sensitivity(agent, task, n_states=cfg.Z_INFORM_PROBE_STATES, seed=0):
     """d|a|/d|z|: how far the actor's action moves per unit change of z.
 
     Scores ``n_states`` observations of one undisturbed episode (on a fresh
@@ -130,7 +125,7 @@ def actor_z_sensitivity(agent, task, n_states=Z_INFORM_PROBE_STATES, seed=0):
 
 
 def z_informativeness(episodes=None):
-    """Gate: does z carry task information the actor actually acts on?
+    """Does z carry task information the actor actually acts on?
 
     Five probes per scenario (separability, swapped-latent
     action change, prior-scale sensitivity, wrong / zeroed latent cost,
@@ -141,8 +136,8 @@ def z_informativeness(episodes=None):
         Dict of per-scenario probe results, also written to
         ``z_informativeness.json``.
     """
-    seed_everything(SEED)
-    n_ep = Z_INFORM_EPISODES if episodes is None else int(episodes)
+    seed_everything(cfg.SEED)
+    n_ep = cfg.Z_INFORM_EPISODES if episodes is None else int(episodes)
     if n_ep < 2:
         raise SystemExit("z_informativeness needs at least 2 tasks")
     env = make_arm_env(ARMS["meta"])
@@ -152,7 +147,7 @@ def z_informativeness(episodes=None):
     onset = env.max_steps // 2
 
     scenarios = {"undisturbed": None}
-    for kind, mag, reactor in Z_INFORM_DISTURBANCES:
+    for kind, mag, reactor in cfg.Z_INFORM_DISTURBANCES:
         scenarios[f"{kind}@{mag:g}"] = {"kind": kind, "onset": onset,
                                         "magnitude": mag, "reactor": reactor}
     out = {}
@@ -182,7 +177,7 @@ def z_informativeness(episodes=None):
             rng = np.random.default_rng(0)
             for i, m in enumerate(matched):
                 states = _probe_states(m["states"], m["times"], onset, after,
-                                       Z_INFORM_PROBE_STATES)
+                                       cfg.Z_INFORM_PROBE_STATES)
                 z1 = rng.standard_normal(agent._z_dim).astype(np.float32)
                 z2 = rng.standard_normal(agent._z_dim).astype(np.float32)
                 if not states:
@@ -232,11 +227,11 @@ def z_informativeness(episodes=None):
         zero_e = _paired_delta(e_m, e_z)
         v_spread = float(np.std(v_m))
         e_rel_spread = float(np.std(e_m) / max(abs(np.mean(e_m)), 1e-12))
-        metric_ok = (v_spread > 0.5) or (e_rel_spread > Z_INFORM_MIN_METRIC_SPREAD)
+        metric_ok = (v_spread > 0.5) or (e_rel_spread > cfg.Z_INFORM_MIN_METRIC_SPREAD)
 
-        enc_ok = snr > Z_INFORM_MIN_SNR
-        act_ok = prior_sens > Z_INFORM_MIN_PRIOR_SENS
-        sens_ok = act_d_safe > Z_INFORM_MIN_ACTION_DELTA
+        enc_ok = snr > cfg.Z_INFORM_MIN_SNR
+        act_ok = prior_sens > cfg.Z_INFORM_MIN_PRIOR_SENS
+        sens_ok = act_d_safe > cfg.Z_INFORM_MIN_ACTION_DELTA
         real = ((swap_v["significant"] and not swap_v["negligible"])
                 or (swap_e["significant"] and not swap_e["negligible"]))
         if not enc_ok and not act_ok:
@@ -293,8 +288,8 @@ def z_informativeness(episodes=None):
             "swap_cost_ethanol": swap_e, "zero_cost_ethanol": zero_e,
             "verdict": verdict,
         }
-    os.makedirs(LOG_DIR, exist_ok=True)
-    path = os.path.join(LOG_DIR, "z_informativeness.json")
+    os.makedirs(cfg.LOG_DIR, exist_ok=True)
+    path = os.path.join(cfg.LOG_DIR, "z_informativeness.json")
     with open(path, "w") as f:
         json.dump(out, f, indent=2, default=_json_default)
     print(f"\nwrote {path}")

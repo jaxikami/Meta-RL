@@ -38,7 +38,7 @@ import numpy as np
 import five_reactor  # noqa: F401  (selects the layout before metarl loads)
 from metarl.env.layout import ACTION_DIM_PER_REACTOR
 from metarl.training.arms import _build_agent, _load_preferring_best, arm_paths
-from metarl.training.config import EVAL_WORKERS, SEED
+from metarl.training import config as cfg
 from metarl.training.logs import _json_default
 from metarl.training.rollouts import (_advance, _episode_metrics,
                                       _start_episode, resume, snapshot)
@@ -49,8 +49,7 @@ from five_reactor.arms import SPECS
 from five_reactor.change import (change_onset, change_schedule, in_support,
                                  sample_eval_magnitudes, sample_magnitude)
 from five_reactor.config import (ARM, ARM_UNAWARE, ARMS_FIVE, EVAL_CHANGE_SEED,
-                                 EVAL_EPISODES, EVAL_ID_SEED, EVAL_SWEEP,
-                                 LOG_DIR)
+                                 EVAL_ID_SEED, EVAL_SWEEP)
 from five_reactor.train import decode_magnitude
 
 # Hours after the onset at which the decoded draw is read (and at the end).
@@ -147,10 +146,10 @@ def _task_job(job):
 
 def _all_rows(arm, env, agent, tasks, draws):
     """Per task, its branch rows: in EVAL_WORKERS processes, else in-process."""
-    if EVAL_WORKERS > 1:
+    if cfg.EVAL_WORKERS > 1:
         pool = None
         try:
-            pool = RolloutPool(SPECS[arm], EVAL_WORKERS)
+            pool = RolloutPool(SPECS[arm], cfg.EVAL_WORKERS)
             weights = agent.rollout_weights()
             futures = [pool._ex.submit(_task_job, (arm, weights, t, d, i))
                        for i, (t, d) in enumerate(zip(tasks, draws))]
@@ -280,7 +279,7 @@ def _arm_rows(arm, tasks, draws):
         print(f"[eval] {arm}: no checkpoint in {os.path.dirname(final_path)}; "
               f"skipped")
         return None
-    seed_everything(SEED)
+    seed_everything(cfg.SEED)
     env = make_arm_env(spec)
     agent = _build_agent(env, spec)
     _load_preferring_best(agent, best_path, final_path, arm, strict=True)
@@ -297,7 +296,7 @@ def evaluate(n=None, arms=ARMS_FIVE):
     Writes eval.json (every row, per arm) and eval_summary.json (per arm, and
     the paired KNOW comparison when both arms were evaluated).
     """
-    n = EVAL_EPISODES if n is None else int(n)
+    n = cfg.EVAL_EPISODES if n is None else int(n)
     tasks, draws = eval_plan(n)
     rows = {}
     for arm in arms:
@@ -312,14 +311,14 @@ def evaluate(n=None, arms=ARMS_FIVE):
     if ARM in rows and ARM_UNAWARE in rows:
         summary["compare"] = compare(rows[ARM], rows[ARM_UNAWARE], draws)
         print_compare(summary["compare"])
-    os.makedirs(LOG_DIR, exist_ok=True)
-    with open(os.path.join(LOG_DIR, "eval.json"), "w") as f:
+    os.makedirs(cfg.LOG_DIR, exist_ok=True)
+    with open(os.path.join(cfg.LOG_DIR, "eval.json"), "w") as f:
         json.dump({"branches": [list(b) for b in task_branches(draws[0])],
                    "draws": draws, "rows": rows}, f,
                   default=_json_default)
-    with open(os.path.join(LOG_DIR, "eval_summary.json"), "w") as f:
+    with open(os.path.join(cfg.LOG_DIR, "eval_summary.json"), "w") as f:
         json.dump(summary, f, indent=2, default=_json_default)
-    print(f"[eval] wrote {os.path.join(LOG_DIR, 'eval.json')} and eval_summary.json")
+    print(f"[eval] wrote {os.path.join(cfg.LOG_DIR, 'eval.json')} and eval_summary.json")
     from five_reactor.plots import plot_eval
     plot_eval()
     return summary

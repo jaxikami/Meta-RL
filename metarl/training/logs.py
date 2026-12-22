@@ -8,7 +8,7 @@ import os
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import LOG_DIR
+from metarl.training import config as cfg
 
 
 LOG_KEYS = ("iter", "avg_reward", "avg_violations", "critic_loss",
@@ -51,12 +51,12 @@ _HELDOUT_STATS = ("violations", "reward", "on_spec_ethanol", "score",
                   "gate_violations", "gate_viol_worst", "gate_viol_tail")
 
 
-def new_log(spec, gate_skip, src, ref_score):
+def new_log(spec, exempt, src, ref_score):
     """An empty training log (``LOG_KEYS``) with the run's settings."""
     log = {k: [] for k in LOG_KEYS}
     log["arm"] = spec.name
     log["config"] = spec.summary()
-    log["gate_skipped"] = sorted(gate_skip)
+    log["gate_skipped"] = sorted(exempt)
     if ref_score is not None:
         log["noregress_reference"] = {
             "source": src, "score": ref_score["score"],
@@ -96,8 +96,8 @@ def log_heldout(log, ho, it):
 
 def _write_log(log, label):
     """Write one arm's training log to LOG_DIR."""
-    os.makedirs(LOG_DIR, exist_ok=True)
-    with open(os.path.join(LOG_DIR, f"{label.lower()}_log.json"), "w") as f:
+    os.makedirs(cfg.LOG_DIR, exist_ok=True)
+    with open(os.path.join(cfg.LOG_DIR, f"{label.lower()}_log.json"), "w") as f:
         json.dump(log, f, indent=2, default=_json_default)
 
 

@@ -4,8 +4,8 @@
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import Z_INFORM_MIN_SNR, Z_INFORM_MIN_PRIOR_SENS
-from metarl.training.fault_config import EVAL_TIERS
+from metarl.training import config as cfg
+from metarl.training import fault_config as fault_cfg
 from metarl.training.arms import CONTRASTS
 from metarl.training.metrics import (_paired_delta, _verdict_sign, _t95, holm,
                                      sign_flip_p)
@@ -76,12 +76,12 @@ def _eval_summary(results, arms, z_actor_sens=None):
     out = {"contrasts": contrasts, "headline": _headline(results, arms)}
     if "meta" in arms:
         snr = float(np.mean([res["meta"]["z_snr"] for res in results.values()]))
-        out.update(z_snr_mean=snr, z_snr_pass=bool(snr >= Z_INFORM_MIN_SNR))
+        out.update(z_snr_mean=snr, z_snr_pass=bool(snr >= cfg.Z_INFORM_MIN_SNR))
         sens = float("nan") if z_actor_sens is None else float(z_actor_sens)
         out.update(z_actor_sens=sens,
-                   z_actor_pass=bool(sens > Z_INFORM_MIN_PRIOR_SENS),
+                   z_actor_pass=bool(sens > cfg.Z_INFORM_MIN_PRIOR_SENS),
                    z_pass=bool(out["z_snr_pass"]
-                               and sens > Z_INFORM_MIN_PRIOR_SENS))
+                               and sens > cfg.Z_INFORM_MIN_PRIOR_SENS))
     return out
 
 
@@ -122,7 +122,7 @@ def _tier_summary(results, summary, tiers, arm_a="meta", arm_b="saferl"):
     if contrast is None:
         return {}
     out = {}
-    for tier, label in EVAL_TIERS.items():
+    for tier, label in fault_cfg.EVAL_TIERS.items():
         names = [n for n in results if tiers.get(n) == tier]
         if not names:
             continue

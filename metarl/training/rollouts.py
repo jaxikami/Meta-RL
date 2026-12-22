@@ -305,6 +305,34 @@ def rollout_deterministic(env, agent, task, z_mode="mean", disturbance=None,
         agent.z_mode = prev_mode
 
 
+def snapshot(env, agent, ep):
+    """The plant, the agent's episode state and ``ep``, to branch from."""
+    return (copy.deepcopy(env), agent.posterior_state(), copy.deepcopy(ep),
+            np.asarray(agent.proj_counts()))
+
+
+def resume(agent, snap, schedule=()):
+    """Continue from a ``snapshot`` with ``schedule``'s faults added.
+
+    The snapshot stays reusable. The prefix's shield counts belong to the
+    branch's episode too.
+
+    Args:
+        schedule: Fault dicts (``as_fault_schedule``).
+
+    Returns:
+        Tuple (the branch's environment, its episode accumulator).
+    """
+    snap_env, snap_z, snap_ep, snap_proj = snap
+    env, ep = copy.deepcopy(snap_env), copy.deepcopy(snap_ep)
+    agent.set_posterior_state(snap_z)
+    ep["proj0"] = ep["proj0"] + np.asarray(agent.proj_counts()) - snap_proj
+    for d in schedule:
+        env.schedule_disturbance(d["kind"], d["onset"], d["magnitude"],
+                                 reactor=d["reactor"], end_step=d["end"])
+    return env, ep
+
+
 def scenario_rollouts(env, agent, task, schedules, z_mode="mean", index=0):
     """Deterministic rollouts of one task under several fault schedules.
 
@@ -332,8 +360,7 @@ def scenario_rollouts(env, agent, task, schedules, z_mode="mean", index=0):
         snaps = {}
         for t in sorted({f for f in firsts if f is not None}):
             _advance(env, agent, ep, stop_at=t)
-            snaps[t] = (copy.deepcopy(env), agent.posterior_state(),
-                        copy.deepcopy(ep), np.asarray(agent.proj_counts()))
+            snaps[t] = snapshot(env, agent, ep)
         _advance(env, agent, ep)
         trunk = _episode_metrics(env, agent, ep)
         rows = []
@@ -341,17 +368,7 @@ def scenario_rollouts(env, agent, task, schedules, z_mode="mean", index=0):
             if first is None:
                 rows.append(trunk)
                 continue
-            snap_env, snap_z, snap_ep, snap_proj = snaps[first]
-            b_env, b_ep = copy.deepcopy(snap_env), copy.deepcopy(snap_ep)
-            agent.set_posterior_state(snap_z)
-            # The prefix's shield counts belong to this episode too.
-            b_ep["proj0"] = (b_ep["proj0"] + np.asarray(agent.proj_counts())
-                             - snap_proj)
-            for d in sched:
-                b_env.schedule_disturbance(d["kind"], d["onset"],
-                                           d["magnitude"],
-                                           reactor=d["reactor"],
-                                           end_step=d["end"])
+            b_env, b_ep = resume(agent, snaps[first], sched)
             _advance(b_env, agent, b_ep)
             rows.append(_episode_metrics(b_env, agent, b_ep))
         return rows

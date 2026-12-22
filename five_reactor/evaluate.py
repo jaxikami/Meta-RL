@@ -27,7 +27,6 @@ at the end. Each row records whether m lies in the training support
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
-import copy
 import json
 import os
 import time
@@ -42,16 +41,16 @@ from metarl.training.arms import _build_agent, _load_preferring_best, arm_paths
 from metarl.training.config import EVAL_WORKERS, SEED
 from metarl.training.logs import _json_default
 from metarl.training.rollouts import (_advance, _episode_metrics,
-                                      _start_episode)
-from metarl.training.tasks import (make_arm_env, make_task_pool,
-                                   seed_everything)
+                                      _start_episode, resume, snapshot)
+from metarl.training.tasks import (as_fault_schedule, make_arm_env,
+                                   make_task_pool, seed_everything)
 from metarl.training.workers import RolloutPool, _worker_agent, gather
 from five_reactor.arms import SPECS
 from five_reactor.change import (change_onset, change_schedule, in_support,
                                  sample_eval_magnitudes, sample_magnitude)
-from five_reactor.config import (ARM, ARM_UNAWARE, ARMS_FIVE,
-                                 EVAL_CHANGE_SEED, EVAL_EPISODES,
-                                 EVAL_ID_SEED, EVAL_SWEEP, LOG_DIR)
+from five_reactor.config import (ARM, ARM_UNAWARE, ARMS_FIVE, EVAL_CHANGE_SEED,
+                                 EVAL_EPISODES, EVAL_ID_SEED, EVAL_SWEEP,
+                                 LOG_DIR)
 from five_reactor.train import decode_magnitude
 
 # Hours after the onset at which the decoded draw is read (and at the end).
@@ -116,22 +115,16 @@ def task_rollouts(env, agent, task, draw, index=0):
         agent.z_mode = "mean"
         ep = _start_episode(env, agent, task, None, index)
         _advance(env, agent, ep, stop_at=onset)
-        snap = (copy.deepcopy(env), agent.posterior_state(), copy.deepcopy(ep),
-                np.asarray(agent.proj_counts()))
+        snap = snapshot(env, agent, ep)
         z_onset = agent.z_mu.detach().clone()
         rows = []
         for _, m, frozen in task_branches(draw):
-            b_env, b_ep = copy.deepcopy(snap[0]), copy.deepcopy(snap[2])
-            agent.set_posterior_state(snap[1])
-            b_ep["proj0"] = b_ep["proj0"] + np.asarray(agent.proj_counts()) - snap[3]
+            sched = [] if m == 1.0 else change_schedule(m, env.max_steps)
+            b_env, b_ep = resume(agent, snap, as_fault_schedule(sched))
             if frozen:
                 agent.set_fixed_z(z_onset)
             agent.z_mode = "fixed" if frozen else "mean"
             agent._resample_z()
-            if m != 1.0:
-                for kind, o, mag, reactor, end in change_schedule(m, env.max_steps):
-                    b_env.schedule_disturbance(kind, o, mag, reactor=reactor,
-                                               end_step=end)
             decoded = []
             for h in DECODE_AFTER_H:
                 _advance(b_env, agent, b_ep, stop_at=onset + h)

@@ -14,21 +14,26 @@ from metarl.env.faults import (PLANT_DISTURBANCES, DISTURBANCE_ALIASES,
                                ADDITIVE_DISTURBANCES,
                                parse_active_disturbances)
 from metarl.env.adapter import PlantFermentationEnv
-from metarl.training.config import (META_MISMATCH_PROB, META_MISMATCH_RANGES,
-                                    HELDOUT_CORNER_TASKS, HELDOUT_CORNER_SEED,
+from metarl.training.fault_config import (META_MISMATCH_PROB,
+                                          META_MISMATCH_RANGES,
+                                          META_DISTURB_PROB,
+                                          META_DISTURB_KINDS,
+                                          META_PLANTWIDE_FRAC,
+                                          META_DISTURB_ONSET_FRAC,
+                                          META_DISTURB_MAG_RANGES,
+                                          META_DISTURB_STRATA,
+                                          META_DISTURB_TAIL_WEIGHT,
+                                          META_DRIFT_TREADS,
+                                          META_COMPOUND_PAIRS,
+                                          META_COMPOUND_PAIR_FRAC,
+                                          META_SPIKE_H, META_GRADUAL_FRAC,
+                                          META_RECURRENT_ON_H,
+                                          META_RECURRENT_OFF_H,
+                                          META_RECURRENT_MAX)
+from metarl.training.config import (HELDOUT_CORNER_TASKS, HELDOUT_CORNER_SEED,
                                     HELDOUT_CORNER_CANDIDATES,
-                                    RESET_LAMBDAS_PER_EPISODE, LAGRANGE_MAX,
-                                    META_DISTURB_PROB, META_DISTURB_KINDS,
-                                    META_PLANTWIDE_FRAC,
-                                    META_DISTURB_ONSET_FRAC,
-                                    META_DISTURB_MAG_RANGES,
-                                    META_DISTURB_STRATA,
-                                    META_DISTURB_TAIL_WEIGHT,
-                                    META_DRIFT_TREADS, META_COMPOUND_PAIRS,
-                                    META_COMPOUND_PAIR_FRAC, FAULT_PATTERNS,
-                                    META_SPIKE_H, META_GRADUAL_FRAC,
-                                    META_RECURRENT_ON_H, META_RECURRENT_OFF_H,
-                                    META_RECURRENT_MAX)
+                                    RESET_LAMBDAS_PER_EPISODE, LAGRANGE_MAX)
+from metarl.env.disturbances import FAULT_PATTERNS
 
 def seed_everything(seed):
     """Seed Python, NumPy and Torch."""

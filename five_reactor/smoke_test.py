@@ -122,32 +122,35 @@ def check_change():
 
 def _tiny_training():
     import five_reactor.train as T
+    from metarl.training import collect
     for k, v in dict(N_TRAIN_TASKS=1, WARMUP_EPISODES_PER_TASK=1,
                      META_COLLECT_EPISODES_PER_ITER=1, UPDATES_PER_ITER=1,
                      MIN_BUFFER=8, BATCH_SIZE=16, META_BATCH=1,
                      HELDOUT_EVAL_TASKS=1, HELDOUT_EVAL_EVERY=2,
                      COLLECT_IN_WORKERS=False).items():
-        setattr(T, k, v)
+        for mod in (T, collect):
+            if hasattr(mod, k):
+                setattr(mod, k, v)
     T.make_corner_tasks = lambda: []
-    T._open_workers = lambda spec: None
+    T.open_workers = lambda spec: None
     import json
     from five_reactor.config import ARM, ARM_UNAWARE, HELDOUT_MAGNITUDES
     # The arm trained without the change: no training episode carries a
     # fault, and its held-out checks branch into m = 1 only.
     seen = []
-    real_draw = T._ChangeCollector._draw
+    real_draw = T._ChangeCollector.draw
 
     def spy_draw(self, tid):
         out = real_draw(self, tid)
         seen.append((self.knows_change, out[2]))
         return out
 
-    T._ChangeCollector._draw = spy_draw
+    T._ChangeCollector.draw = spy_draw
     try:
         agents = {arm: T.train(iterations=2, arm=arm)
                   for arm in (ARM, ARM_UNAWARE)}
     finally:
-        T._ChangeCollector._draw = real_draw
+        T._ChangeCollector.draw = real_draw
     assert any(k and s for k, s in seen) and all(not s for k, s in seen if not k)
     for arm in (ARM, ARM_UNAWARE):
         for f in (f"{arm}.pth", f"{arm}_best.pth"):

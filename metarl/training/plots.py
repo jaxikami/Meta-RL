@@ -8,8 +8,8 @@ import os
 import numpy as np
 
 # ─── Local ────────────────────────────────────────────────────────────────────
-from metarl.training.config import (CONSTRAINT_NAMES, LOG_DIR, PLOT_DIR,
-                                    DISTURB_PROBES)
+from metarl.training.config import CONSTRAINT_NAMES, LOG_DIR, PLOT_DIR
+from metarl.training.fault_config import DISTURB_PROBES
 from metarl.training.arms import ARMS, ARM_ORDER
 from metarl.training.metrics import _paired_delta
 

@@ -7,7 +7,14 @@ import numpy as np
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import N_REACTORS, PROD_REWARD_PER_ETH, VIOLATION_SPIKE
 from metarl.env.plant import DEPTH_GAIN
-from metarl.training.config import _T95, PRACTICAL_MIN_REL_EFFECT
+
+# Two-sided 95% t critical values by degrees of freedom.
+_T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365,
+        8: 2.306, 9: 2.262, 10: 2.228, 11: 2.201, 12: 2.179, 13: 2.160,
+        14: 2.145, 15: 2.131, 16: 2.120, 17: 2.110, 18: 2.101, 19: 2.093,
+        20: 2.086, 21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060,
+        26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045, 30: 2.042}
+PRACTICAL_MIN_REL_EFFECT = 0.01
 
 
 def violation_burden(depth_sums, constraints):

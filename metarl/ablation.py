@@ -141,6 +141,7 @@ from metarl.training.arms import (ARMS, ArmSpec, get_arm, arm_paths,
                                   install_shared_shield)
 from metarl.training.logs import _json_default
 from metarl.training.metrics import _paired_delta, _verdict_sign
+from metarl.training.train import train_with_sources
 from metarl.ablation_plots import CURVE_KEYS, plot_curves, plot_final
 
 # ─── Study Defaults ───────────────────────────────────────────────────────────
@@ -326,9 +327,10 @@ def evaluate_run(spec, n_episodes):
         Dict scenario name -> compact results.
     """
     from metarl.training.tasks import seed_everything, make_arm_env
-    from metarl.training.evaluate import (eval_task_pools, ablation_scenarios,
-                                          scenario_groups, _scenario_rows,
-                                          _aggregate_rows, _z_label)
+    from metarl.training.scenarios import (eval_task_pools, ablation_scenarios,
+                                           scenario_groups)
+    from metarl.training.eval_rows import (_scenario_rows, _aggregate_rows,
+                                           _z_label)
     seed_everything(SEED)
     env = make_arm_env(spec)
     agent = _build_agent(env, spec)
@@ -392,15 +394,13 @@ def _run(name, eval_episodes, budget, eval_only):
                            "log": log_path if os.path.exists(log_path)
                            else None}
     else:
-        from metarl.training import train as train_module
-        if budget and name != REFERENCE:
-            train_module.META_ITERATIONS = int(budget)
-            train_module.EARLY_STOP_ENABLED = False
+        fixed = bool(budget) and name != REFERENCE
         record = _new_record(name, spec, budget)
         # No "train" section yet: a run interrupted from here retrains.
         _write_json(path, record)
         t0 = time.time()
-        train_module.train_with_sources(spec)
+        train_with_sources(spec, iterations=budget if fixed else None,
+                           early_stop=not fixed)
         log = _read_json(log_path)
         record["train"] = {
             "hours": (time.time() - t0) / 3600.0,

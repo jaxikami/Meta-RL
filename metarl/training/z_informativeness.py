@@ -20,7 +20,7 @@ from metarl.training.arms import (ARMS, BEST_META_PATH, META_PATH,
                                   _build_agent, _load_preferring_best)
 from metarl.training.tasks import seed_everything, make_arm_env, make_task_pool
 from metarl.training.rollouts import _start_episode, _advance, _episode_metrics
-from metarl.training.evaluate import EVAL_ID_SEED
+from metarl.training.scenarios import EVAL_ID_SEED
 from metarl.training.metrics import (latent_separability, gate_opening,
                                      _finite_mean, _paired_delta,
                                      _fmt_delta_sci)

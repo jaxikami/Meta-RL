@@ -20,15 +20,19 @@ take Adam steps along the estimate and decay toward zero, saferl's policy.
 """
 
 # ─── Standard Library ─────────────────────────────────────────────────────────
-import copy
 
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
 import torch
 
 # ─── Local ────────────────────────────────────────────────────────────────────
+from metarl.training.config import (META_ES_SUBSPACE, META_ES_SIGMA,
+                                    META_ES_LR, META_ES_DECAY, META_ES_PAIRS,
+                                    META_ES_SCENARIOS, META_ES_NOMINAL_KEEP,
+                                    SEED)
 from metarl.training.heldout import violation_price
-from metarl.training.rollouts import _start_episode, _advance, _episode_metrics
+from metarl.training.rollouts import (_start_episode, _advance,
+                                      _episode_metrics, resume, snapshot)
 from metarl.training.tasks import as_fault_schedule
 
 _SUBSPACES = {}
@@ -100,19 +104,11 @@ def branch_scores(env, agent, task, schedule, films, index=0, z_mode="mean"):
         agent.z_mode = z_mode
         ep = _start_episode(env, agent, task, None)
         _advance(env, agent, ep, stop_at=first)
-        snap_env, snap_z, snap_ep = (copy.deepcopy(env),
-                                     agent.posterior_state(),
-                                     copy.deepcopy(ep))
+        snap = snapshot(env, agent, ep)
         out = []
         for flat in films:
             set_film(agent, flat)
-            b_env, b_ep = copy.deepcopy(snap_env), copy.deepcopy(snap_ep)
-            agent.set_posterior_state(snap_z)
-            for d in sched:
-                b_env.schedule_disturbance(d["kind"], d["onset"],
-                                           d["magnitude"],
-                                           reactor=d["reactor"],
-                                           end_step=d["end"])
+            b_env, b_ep = resume(agent, snap, sched)
             _advance(b_env, agent, b_ep)
             m = _episode_metrics(b_env, agent, b_ep)
             out.append(float(m["on_spec_ethanol"])
@@ -206,3 +202,33 @@ class FilmES:
         return [es_scenario(env, agent, task, sched, self.theta0, self.u,
                             self.sigma, seeds, self.basis_seed, self.m, i)
                 for task, sched, i, seeds in jobs]
+
+
+def start_es(agent, label):
+    """The study's ES on ``agent``'s FiLM weights (META_ES_*)."""
+    print(f"\n[{label}] the actor's FiLM weights now learn from paired plant "
+          f"branches: {META_ES_SCENARIOS} scenarios x {META_ES_PAIRS} pairs an "
+          f"iteration, {META_ES_SUBSPACE} directions, sigma "
+          f"{META_ES_SIGMA:g}; encoder, gate and critics held")
+    return FilmES(agent, META_ES_SUBSPACE, META_ES_SIGMA, META_ES_LR,
+                  META_ES_DECAY, META_ES_PAIRS, META_ES_SCENARIOS, SEED + 11)
+
+
+def es_step(es, agent, env, collector, n_tasks, workers, rng):
+    """One ES iteration: draw scenarios as training does, score the pairs, step.
+
+    Undisturbed draws are kept with META_ES_NOMINAL_KEEP (their twins mostly
+    tie behind a shut gate).
+    """
+    draws = []
+    while len(draws) < es.scenarios:
+        _, task, sched, _ = collector.draw(int(rng.integers(n_tasks)))
+        if sched or rng.random() < META_ES_NOMINAL_KEEP:
+            draws.append((task, sched))
+    jobs = es.jobs(draws)
+    results = workers.call(
+        "es", lambda pool: [f.result() for f in pool.es_async(agent, es, jobs)],
+        lambda: es.run_in_process(env, agent, jobs))
+    stats = es.tell(jobs, results)
+    es.install(agent)
+    return stats

@@ -13,7 +13,7 @@ from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.common import device, LATENT_DIM
 from metarl.agent.replay import MultiTaskReplayBuffer
 from metarl.agent.pearl import PEARLAgent
-from metarl.training.config import META_FAULT_PATTERNS
+from metarl.training.fault_config import META_FAULT_PATTERNS
 from metarl.training.rollouts import collect_rollout
 from metarl.env.fault_tracking import N_ALARMS
 from tests.helpers import _raises, _ctx_agent

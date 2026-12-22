@@ -34,40 +34,32 @@ from metarl.env.config import (CTX_DOWNSTREAM, TASK_CONTEXT_CENTER,
                                TASK_CONTEXT_SCALE, sample_task)
 from metarl.agent.replay import MultiTaskReplayBuffer
 from metarl.training.arms import _build_agent, arm_paths
+from metarl.training.collect import (Collector, Workers, collect_and_update,
+                                     open_workers, run_updates)
+from metarl.training.selection import early_stopper
 from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
-                                    BATCH_SIZE, CONTEXT_SIZE,
-                                    COLLECT_IN_WORKERS,
-                                    EARLY_STOP_DIVERGE_FACTOR,
-                                    EARLY_STOP_DIVERGE_MIN_CHECKS,
-                                    EARLY_STOP_DIVERGE_PATIENCE,
-                                    EARLY_STOP_DIVERGE_REL_DROP,
-                                    EARLY_STOP_DIVERGE_VIOL_FLOOR,
-                                    EARLY_STOP_ENABLED, EARLY_STOP_MIN_ITERS,
-                                    EARLY_STOP_MIN_REL_DELTA,
-                                    EARLY_STOP_REL_FLOOR, HELDOUT_EVAL_EVERY,
+                                    COLLECT_IN_WORKERS, HELDOUT_EVAL_EVERY,
                                     HELDOUT_EVAL_TASKS, HELDOUT_TASK_SEED,
                                     HELDOUT_Z_MODE, KL_ANNEAL_ITERS,
                                     META_BATCH, META_COLLECT_EPISODES_PER_ITER,
-                                    META_ITERATIONS, META_KL_LAMBDA, MIN_BUFFER,
+                                    META_ITERATIONS, META_KL_LAMBDA,
                                     N_TRAIN_TASKS, POLICY_DIR, SEED,
-                                    SCRATCH_MIN_ITERS,
-                                    SELECT_SMOOTH_CHECKS, UPDATES_PER_ITER,
+                                    SCRATCH_MIN_ITERS, SELECT_SMOOTH_CHECKS,
                                     WARMUP_EPISODES_PER_TASK)
-from metarl.training.early_stopping import EarlyStopper, time_budget_stop
+from metarl.training.early_stopping import time_budget_stop
 from metarl.training.heldout import _score_rows, violation_price
 from metarl.training.logs import _write_log
 from metarl.training.metrics import latent_separability
 from metarl.training.rollouts import branched_rollouts
 from metarl.training.tasks import (make_arm_env, make_corner_tasks,
                                    make_task_pool, seed_everything)
-from metarl.training.train import _Collector, _open_workers, _print_header
+from metarl.training.train_report import print_header
 from five_reactor.arms import SPECS
 from five_reactor.change import change_onset, change_schedule, sample_magnitude
 from five_reactor.config import (ARM, AUX_DRAW_WEIGHT, CHANGE_KIND,
-                                 CHANGE_MEAN, KNOWS_CHANGE,
-                                 CHANGE_TRAIN_SD, EARLY_STOP_PATIENCE,
-                                 HELDOUT_MAGNITUDES, SELECT_MAX_VIOL,
-                                 SELECT_MAX_WORST_VIOL)
+                                 CHANGE_MEAN, KNOWS_CHANGE, CHANGE_TRAIN_SD,
+                                 EARLY_STOP_PATIENCE, HELDOUT_MAGNITUDES,
+                                 SELECT_MAX_VIOL, SELECT_MAX_WORST_VIOL)
 
 # Update diagnostics logged every iteration (NaN when an update has none).
 UPDATE_STATS = ("critic_loss", "actor_loss", "kl", "aux_loss",
@@ -93,13 +85,13 @@ def decode_magnitude(agent, z_mu):
                  + TASK_CONTEXT_CENTER[CTX_DOWNSTREAM])
 
 
-class _ChangeCollector(_Collector):
+class _ChangeCollector(Collector):
     """metarl's collector, every episode carrying the known change
     (``knows_change``) or none at all."""
 
     knows_change = True
 
-    def _draw(self, tid):
+    def draw(self, tid):
         task = self.draw_task(tid)
         sched = []
         if self.knows_change:
@@ -176,21 +168,6 @@ class Selection:
         return better
 
 
-def _early_stopper():
-    if not EARLY_STOP_ENABLED:
-        return None
-    return EarlyStopper(
-        min_checks=EARLY_STOP_MIN_ITERS, patience=EARLY_STOP_PATIENCE,
-        min_rel_delta=EARLY_STOP_MIN_REL_DELTA, rel_floor=EARLY_STOP_REL_FLOOR,
-        max_viol=SELECT_MAX_VIOL, max_worst_viol=SELECT_MAX_WORST_VIOL,
-        diverge_factor=EARLY_STOP_DIVERGE_FACTOR,
-        diverge_viol_floor=EARLY_STOP_DIVERGE_VIOL_FLOOR,
-        diverge_rel_drop=EARLY_STOP_DIVERGE_REL_DROP,
-        diverge_patience=EARLY_STOP_DIVERGE_PATIENCE,
-        diverge_min_checks=EARLY_STOP_DIVERGE_MIN_CHECKS,
-        reward_smooth=SELECT_SMOOTH_CHECKS)
-
-
 def _new_log(spec):
     log = {k: [] for k in ("iter", "avg_reward", "avg_violations",
                            *UPDATE_STATS, "heldout_iter", "heldout_panel",
@@ -227,7 +204,7 @@ def train(iterations=None, arm=ARM):
     heldout = (make_task_pool(HELDOUT_EVAL_TASKS, seed=HELDOUT_TASK_SEED)
                + make_corner_tasks())
 
-    _print_header(spec, env, agent, N_TRAIN_TASKS,
+    print_header(spec, env, agent, N_TRAIN_TASKS,
                   META_COLLECT_EPISODES_PER_ITER)
     if knows:
         print(f"  known change: {CHANGE_KIND} x m at hour "
@@ -241,15 +218,17 @@ def train(iterations=None, arm=ARM):
         print(f"  aux: the downstream-draw entry weighted {AUX_DRAW_WEIGHT:g} "
               f"(the other entries 1)")
     log = _new_log(spec)
-    workers = _open_workers(spec)
+    workers = open_workers(spec)
     collector = _ChangeCollector(env, agent, replay, spec,
                                  lambda tid: sample_task(task_rng), None,
                                  np.random.default_rng(SEED + 1),
                                  workers if COLLECT_IN_WORKERS else None)
     collector.knows_change = knows
+    pool = Workers(workers, collector)
     collector.finish(collector.start(
         [t for t in range(N_TRAIN_TASKS) for _ in range(WARMUP_EPISODES_PER_TASK)]))
-    stopper = _early_stopper()
+    stopper = early_stopper(SELECT_MAX_VIOL, SELECT_MAX_WORST_VIOL,
+                            EARLY_STOP_PATIENCE)
     best = Selection()
     # Selection and early stopping read the mean score of the last checks
     # (the parent study's SELECT_SMOOTH_CHECKS).
@@ -262,38 +241,20 @@ def train(iterations=None, arm=ARM):
     pbar = _trange(1, n_iters + 1)
     for it in pbar:
         agent.kl_lambda = META_KL_LAMBDA * min(1.0, it / KL_ANNEAL_ITERS)
-        started = collector.start([int(np.random.randint(N_TRAIN_TASKS))
-                                   for _ in range(META_COLLECT_EPISODES_PER_ITER)])
-        if started[1] is None:
-            for r, v in collector.finish(started):
-                reward_hist.append(r)
-                viol_hist.append(v)
-        stats = None
-        for u in range(UPDATES_PER_ITER):
-            stats = agent.update(replay, meta_batch=META_BATCH,
-                                 batch_size=BATCH_SIZE,
-                                 context_size=CONTEXT_SIZE,
-                                 min_buffer=MIN_BUFFER,
-                                 want_stats=(u == UPDATES_PER_ITER - 1))
-        if started[1] is not None:
-            for r, v in collector.finish(started):
-                reward_hist.append(r)
-                viol_hist.append(v)
+        episodes, stats = collect_and_update(
+            collector, [int(np.random.randint(N_TRAIN_TASKS))
+                        for _ in range(META_COLLECT_EPISODES_PER_ITER)],
+            lambda: run_updates(agent, replay, META_BATCH))
+        reward_hist += [r for r, _ in episodes]
+        viol_hist += [v for _, v in episodes]
         avg_r = float(np.mean(reward_hist[-50:]))
         avg_v = float(np.mean(viol_hist[-50:]))
 
         stop, reason = False, ""
         if it == 1 or it % HELDOUT_EVAL_EVERY == 0:
-            try:
-                ho = heldout_check(env, agent, heldout, workers, magnitudes)
-            except Exception as exc:
-                if workers is None:
-                    raise
-                print(f"\n[held-out] worker pool failed ({exc!r}); "
-                      f"continuing in-process")
-                workers.close()
-                workers = collector.pool = None
-                ho = heldout_check(env, agent, heldout, magnitudes=magnitudes)
+            def check(p=None):
+                return heldout_check(env, agent, heldout, p, magnitudes)
+            ho = pool.call("held-out", check, check)
             log["heldout_iter"].append(it)
             log["heldout_panel"].append(ho["panel"])
             for k in HELDOUT_STATS:
@@ -339,8 +300,7 @@ def train(iterations=None, arm=ARM):
             log["stop_reason"] = reason
             break
 
-    if workers is not None:
-        workers.close()
+    pool.close()
     os.makedirs(POLICY_DIR, exist_ok=True)
     agent.save(final_path)
     log["selected_iter"] = best.iteration

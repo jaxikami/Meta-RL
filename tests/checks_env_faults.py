@@ -11,14 +11,15 @@ from metarl.env.layout import apply_stage_mask_np
 from metarl.env.faults import (VALID_DISTURBANCES, DISTURBANCE_KIND_INDEX,
                                PLANT_DISTURBANCES)
 from metarl.env.adapter import PlantFermentationEnv
-from metarl.training.config import (META_DISTURB_KINDS,
-                                    META_DISTURB_MAG_RANGES,
-                                    META_FAULT_PATTERNS, EVAL_DISTURBANCES,
-                                    FAULT_PATTERNS, HELDOUT_DISTURBANCES)
+from metarl.training.fault_config import (META_DISTURB_KINDS,
+                                          META_DISTURB_MAG_RANGES,
+                                          META_FAULT_PATTERNS)
+from metarl.env.disturbances import EVAL_DISTURBANCES, FAULT_PATTERNS
+from metarl.training.config import HELDOUT_DISTURBANCES
 from metarl.training.tasks import (make_task_pool, resolve_reactor,
                                    maybe_schedule_disturbance,
                                    pattern_schedule, apply_fault_schedule)
-from metarl.training.evaluate import eval_fault_scenarios
+from metarl.training.scenarios import eval_fault_scenarios
 from metarl.env.fault_tracking import ALARM_IDS
 from tests.helpers import (T1, TIE_EXPECTED_KINDS, _pol_idle, _pol_deliberate,
                            _pol_open_loop, _raises, _run, _ppo_modules)
@@ -103,9 +104,9 @@ def _check_plant_model_mismatch(ref_info):
                                      N_MISMATCH_TERMS,
                                      calculate_rates_mismatch, flow_mismatch,
                                      integrate_rk4_mismatch, mismatch_matrix)
-    from metarl.training.config import EVAL_MISMATCH
-    from metarl.training.evaluate import (eval_mismatch_scenarios,
-                                          scenario_groups)
+    from metarl.training.fault_config import EVAL_MISMATCH
+    from metarl.training.scenarios import (eval_mismatch_scenarios,
+                                           scenario_groups)
     env = PlantFermentationEnv()
     prm = np.ascontiguousarray(env.params)
     c = np.random.default_rng(0).uniform(0.01, 60.0, (N_REACTORS, 15))

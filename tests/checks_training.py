@@ -14,14 +14,15 @@ from metarl.env.faults import DISTURBANCE_KIND_INDEX
 from metarl.env.plant import DEPTH_GAIN
 from metarl.env.adapter import PlantFermentationEnv
 from metarl.agent.replay import MultiTaskReplayBuffer
-from metarl.training.config import META_DISTURB_MAG_RANGES, EVAL_DISTURBANCES
+from metarl.training.fault_config import META_DISTURB_MAG_RANGES
+from metarl.env.disturbances import EVAL_DISTURBANCES
 from metarl.training.arms import _build_agent
 from metarl.training.early_stopping import EarlyStopper
 from metarl.training.tasks import (make_env, make_task_pool, resolve_reactor,
                                    apply_fault_schedule)
-from metarl.training.evaluate import (eval_fault_scenarios,
-                                      eval_tier_scenarios, extreme_magnitude,
-                                      _eval_summary, _tier_summary)
+from metarl.training.scenarios import (eval_fault_scenarios,
+                                       eval_tier_scenarios, extreme_magnitude)
+from metarl.training.eval_stats import _eval_summary, _tier_summary
 from metarl.training.rollouts import (rollout_deterministic, _start_episode,
                                       _advance, _episode_metrics,
                                       branched_rollouts, scenario_rollouts,
@@ -73,27 +74,29 @@ def check_cerl_stages():
     # A missing stage 1 trains first; a trained one is skipped.
     calls = []
     with mock.patch.object(train_module, "_train",
-                           side_effect=lambda a: calls.append(
-                               getattr(a, "name", a))):
+                           side_effect=lambda a, *limits: calls.append(
+                               (getattr(a, "name", a),) + limits)):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {a: tuple(os.path.join(tmp, os.path.basename(p))
                               for p in arm_paths(a)) for a in ARMS}
             with mock.patch.object(train_module, "arm_paths",
                                    side_effect=lambda a: paths[a]):
-                train_module.train_with_sources("saferl")
-                assert calls == ["saferl_scratch", "saferl"], calls
+                train_module.train_with_sources("saferl", 7, early_stop=False)
+                assert calls == [("saferl_scratch", 7, False),
+                                 ("saferl", 7, False)], calls
                 calls.clear()
                 open(paths["saferl_scratch"][1], "wb").close()
                 train_module.train_with_sources("saferl")
-                assert calls == ["saferl"], calls
+                assert calls == [("saferl", None, True)], calls
     print("  CERL stages OK (saferl = stage 2 from saferl_scratch's best; "
           "a missing stage trains first; both refine the shared shield)")
 
 
 def check_training_mismatch():
     """Multi-task training plants run a mismatch; tier 3 stays beyond it."""
-    from metarl.training.config import (META_MISMATCH_PROB,
-                                        META_MISMATCH_RANGES, EVAL_MISMATCH)
+    from metarl.training.fault_config import (META_MISMATCH_PROB,
+                                              META_MISMATCH_RANGES,
+                                              EVAL_MISMATCH)
     from metarl.training.tasks import draw_mismatch
     from metarl.training import train as train_module
     from metarl.training.arms import get_arm
@@ -135,10 +138,10 @@ def check_training_mismatch():
     # not.
     for arm, want in (("meta", True), ("saferl", False),
                       ("saferl_scratch", False)):
-        col = train_module._Collector(env, None, None, get_arm(arm),
+        col = train_module.Collector(env, None, None, get_arm(arm),
                                       lambda tid: task, None,
                                       np.random.default_rng(0), None)
-        got = [col._draw(0)[1].get("mismatch") for _ in range(200)]
+        got = [col.draw(0)[1].get("mismatch") for _ in range(200)]
         assert any(got) == want, arm
     print("  training mismatch OK (tier 3 outside every range; labelled "
           "from t = 0; drawn by every multi-task arm)")
@@ -149,9 +152,9 @@ def check_eval_tiers():
     tier 1 magnitudes lie past training, tier 2 is outside it; the tier
     summary counts."""
     from metarl.env.faults import ADDITIVE_DISTURBANCES
-    from metarl.training.config import (EVAL_COMBINATIONS, EVAL_MISMATCH,
-                                        EVAL_TIERS)
-    from metarl.training.evaluate import ablation_scenarios, eval_scenarios
+    from metarl.training.fault_config import (EVAL_COMBINATIONS, EVAL_MISMATCH,
+                                              EVAL_TIERS)
+    from metarl.training.scenarios import ablation_scenarios, eval_scenarios
     env = PlantFermentationEnv()
     env.set_task(nominal_task())
     tiers = eval_tier_scenarios(env.max_steps // 2, env.max_steps)

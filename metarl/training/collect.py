@@ -1,15 +1,7 @@
 """Training episodes: drawn here, run in the worker pool or in-process."""
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
-
-try:
-    import tqdm
-    _trange = tqdm.trange
-except ImportError:                                    # pragma: no cover
-    _trange = range
 
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.training.config import (SEED, UPDATES_PER_ITER, BATCH_SIZE,

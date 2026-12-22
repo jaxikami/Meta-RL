@@ -7,12 +7,6 @@ import os
 import numpy as np
 import torch
 
-try:
-    import tqdm
-    _trange = tqdm.trange
-except ImportError:                                    # pragma: no cover
-    _trange = range
-
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.config import N_REACTORS
 from metarl.env.safe import FermentationEnv

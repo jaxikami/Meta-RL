@@ -1,9 +1,5 @@
 """The evaluation's task pools and scenarios."""
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
-# ─── Third-Party ──────────────────────────────────────────────────────────────
-
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.faults import ADDITIVE_DISTURBANCES
 from metarl.env.disturbances import (EVAL_DISTURBANCES, FAULT_PATTERNS,

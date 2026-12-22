@@ -1,7 +1,5 @@
 """The evaluation's printed report."""
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
 

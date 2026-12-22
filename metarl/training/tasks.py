@@ -14,6 +14,7 @@ from metarl.env.faults import (PLANT_DISTURBANCES, DISTURBANCE_ALIASES,
                                ADDITIVE_DISTURBANCES,
                                parse_active_disturbances)
 from metarl.env.adapter import PlantFermentationEnv
+from metarl.env.disturbances import FAULT_PATTERNS
 from metarl.training.fault_config import (META_MISMATCH_PROB,
                                           META_MISMATCH_RANGES,
                                           META_DISTURB_PROB,
@@ -33,7 +34,6 @@ from metarl.training.fault_config import (META_MISMATCH_PROB,
 from metarl.training.config import (HELDOUT_CORNER_TASKS, HELDOUT_CORNER_SEED,
                                     HELDOUT_CORNER_CANDIDATES,
                                     RESET_LAMBDAS_PER_EPISODE, LAGRANGE_MAX)
-from metarl.env.disturbances import FAULT_PATTERNS
 
 def seed_everything(seed):
     """Seed Python, NumPy and Torch."""

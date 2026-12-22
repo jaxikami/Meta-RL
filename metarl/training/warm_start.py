@@ -3,14 +3,6 @@
 # ─── Standard Library ─────────────────────────────────────────────────────────
 import os
 
-# ─── Third-Party ──────────────────────────────────────────────────────────────
-
-try:
-    import tqdm
-    _trange = tqdm.trange
-except ImportError:                                    # pragma: no cover
-    _trange = range
-
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.training.config import (APN_REFINE_EVERY, APN_REFINE_EPISODES,
                                     SEED, HELDOUT_Z_MODE, SELECT_MAX_VIOL,

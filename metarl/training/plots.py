@@ -114,7 +114,7 @@ def _pooled(results, names, key, arm):
 def _plot_tiers(results, tiers):
     """compare_tiers.png: meta's pooled gap on saferl in each tier.
 
-    One panel per quantity: net production (``evaluate._tier_summary``'s
+    One panel per quantity: net production (``eval_stats._tier_summary``'s
     ``score_gain``), violation burden (``burden_reduction``, with each arm's
     mean B per scenario, since a large cut of a small burden is little) and
     the flow-change penalty (actuator wear, pooled here from ``results``).
@@ -201,7 +201,7 @@ def _plot_tier_burden_pie(results, tiers):
     A pie per (arm, tier): rows are the arms, columns the tiers. A slice is a
     constraint's share of the arm's burden summed over the tier's scenarios
     (each scenario's mean per episode, the pooling
-    ``evaluate._tier_summary`` uses). Shares are within one pie; its title
+    ``eval_stats._tier_summary`` uses). Shares are within one pie; its title
     gives the tier's mean burden per scenario and the largest constraint.
     """
     import matplotlib.pyplot as plt

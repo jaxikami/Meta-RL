@@ -1,7 +1,5 @@
 """Task inference: the GRU context encoder and the heads that read z."""
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import torch
 import torch.nn as nn

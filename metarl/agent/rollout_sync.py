@@ -3,8 +3,6 @@
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import torch
 
-# ─── Local ────────────────────────────────────────────────────────────────────
-
 
 class RolloutSyncMixin:
     """Keeps the acting copies and the workers on the trained weights."""

@@ -1,7 +1,5 @@
 """Paired verdicts, tier totals and the multiplicity-corrected tests."""
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
 

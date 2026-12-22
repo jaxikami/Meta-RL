@@ -6,8 +6,6 @@ gate detector, then the actor (with the APN's safety gradient and mapping
 penalty; it reads the history detached), then the temperature.
 """
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
 import torch

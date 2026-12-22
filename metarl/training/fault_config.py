@@ -92,15 +92,14 @@ META_COMPOUND_PAIR_FRAC = 0.5
 # gradual, EVAL_SPIKE_H, EVAL_GRADUAL_H, EVAL_RECURRENT_WINDOWS). A
 # per-reactor fault ROTATES over the reactors with the episode index (episode
 # k faults reactor k % 3), so every reactor is faulted on a third of the
-# (paired) tasks. Imported above: EVAL_DISTURBANCES, EVAL_ONSET, EVAL_SPIKE_H,
-# EVAL_GRADUAL_H, EVAL_RECURRENT_WINDOWS.
+# (paired) tasks.
 #
 # The grid is meta's own training distribution (fresh draws of the kinds,
 # magnitudes and patterns it trains on), so it is no fair test of meta
 # against saferl: ``evaluate`` does not run it. The component ablation does
-# (``evaluate.ablation_scenarios``), where every variant trained on it.
+# (``scenarios.ablation_scenarios``), where every variant trained on it.
 #
-# ``evaluate`` runs three tiers (evaluate.eval_tier_scenarios,
+# ``evaluate`` runs three tiers (scenarios.eval_tier_scenarios,
 # eval_mismatch_scenarios), every one on the same paired in-distribution tasks:
 #   T1  parameter OOD: the 1.8x-wide task prior ("out_of_distribution"), and
 #       each kind stepped at EVAL_ONSET with a magnitude past its training

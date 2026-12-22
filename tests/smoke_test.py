@@ -61,7 +61,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AREAS = ("env_faults", "adaptation", "training", "shield", "env_plant", "agent")
+AREAS = ("env_faults", "adaptation", "rollouts", "training", "shield",
+         "env_plant", "agent")
 # Processes at a time, with the CPUs shared between them.
 PARALLEL = max(1, min(len(AREAS), (os.cpu_count() or 1) // 3))
 

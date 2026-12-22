@@ -1,7 +1,5 @@
 """The recurrent squashed-Gaussian plant policy."""
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
 import torch

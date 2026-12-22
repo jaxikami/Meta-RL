@@ -1,13 +1,9 @@
 """The z-conditioned (FiLM) trunk the actor and the critics share."""
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-
-# ─── Local ────────────────────────────────────────────────────────────────────
 
 
 class FiLM(nn.Module):

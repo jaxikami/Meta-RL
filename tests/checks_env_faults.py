@@ -11,16 +11,16 @@ from metarl.env.layout import apply_stage_mask_np
 from metarl.env.faults import (VALID_DISTURBANCES, DISTURBANCE_KIND_INDEX,
                                PLANT_DISTURBANCES)
 from metarl.env.adapter import PlantFermentationEnv
+from metarl.env.fault_tracking import ALARM_IDS
+from metarl.env.disturbances import EVAL_DISTURBANCES, FAULT_PATTERNS
 from metarl.training.fault_config import (META_DISTURB_KINDS,
                                           META_DISTURB_MAG_RANGES,
                                           META_FAULT_PATTERNS)
-from metarl.env.disturbances import EVAL_DISTURBANCES, FAULT_PATTERNS
 from metarl.training.config import HELDOUT_DISTURBANCES
 from metarl.training.tasks import (make_task_pool, resolve_reactor,
                                    maybe_schedule_disturbance,
                                    pattern_schedule, apply_fault_schedule)
 from metarl.training.scenarios import eval_fault_scenarios
-from metarl.env.fault_tracking import ALARM_IDS
 from tests.helpers import (T1, TIE_EXPECTED_KINDS, _pol_idle, _pol_deliberate,
                            _pol_open_loop, _raises, _run, _ppo_modules)
 

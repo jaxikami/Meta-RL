@@ -19,8 +19,6 @@ weights would see ~0.4% of the gradient each step. The subspace coordinates
 take Adam steps along the estimate and decay toward zero, saferl's policy.
 """
 
-# ─── Standard Library ─────────────────────────────────────────────────────────
-
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
 import torch

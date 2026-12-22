@@ -9,7 +9,8 @@ from metarl.env.config import (N_REACTORS, nominal_task, sample_task,
                                standardize_context, TASK_CONTEXT_DIM,
                                C_C5_BASE, C_LF_BASE, S_MAX, S_OUT_RATE,
                                S_INITIAL, CTX_DOWNSTREAM, REACTOR_OBS_DIM,
-                               PRODUCT_MASS_SCALE, TITER_SCALE)
+                               PRODUCT_MASS_SCALE, TITER_SCALE,
+                               PROD_REWARD_PER_ETH, VIOLATION_SPIKE)
 from metarl.env.kinetics import integrate_rk4
 from metarl.env.layout import (STATE_DIM, ACTION_DIM, PRIVILEGED_STATE_DIM,
                                PRIV_TIME, PRIV_DUALS, N_PRIV_DUALS,
@@ -23,7 +24,6 @@ from metarl.agent.history import token_index
 from metarl.training.config import CONSTRAINT_NAMES
 from metarl.training.tasks import make_env, apply_fault_schedule
 from metarl.training.heldout import violation_price
-from metarl.env.config import PROD_REWARD_PER_ETH, VIOLATION_SPIKE
 from tests.helpers import (CTX, T1, PORTED_MODULES, PORTED_APN_MODULES, _ROOT,
                            PPO_ROOT, _clock, _pol_idle, _pol_deliberate,
                            _pol_open_loop, _pol_full_throttle, _run,

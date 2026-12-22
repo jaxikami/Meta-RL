@@ -62,7 +62,7 @@ with its leftover modules.
   lean README for the reasons behind each.
 - Since Dec 2026 (run tag `fair4`) neither arm has the anchor or per-branch
   no-regression: each is selected on its held-out score, with its source's
-  weights as the fallback (the crash guard, `noregress="score"`). A run
+  weights as the fallback (the crash guard). A run
   trained freely from the anchored `saferl` on one leak scenario beat it by
   6.7% on undisturbed tasks, so `ADAPT` measured an under-trained baseline.
   `saferl`'s second stage stays on the nominal regime: trained freely on
@@ -381,8 +381,8 @@ Every arm uses the same architecture (`NET_*` in `metarl/training/config.py`).
   the cooling loop) and flattens them into a wide FiLM residual trunk. The
   critic's loss trains the history module (the actor reads it detached, as
   in SAC with a shared encoder); `meta` keeps `saferl`'s history module
-  frozen, so its actor, the gate's base policy and the anchor read the same
-  features and it adapts through z. Every arm's critics are conditioned on z
+  frozen, so its actor and the gate's base policy read the same features and
+  it adapts through z. Every arm's critics are conditioned on z
   (zeros without context), the true task descriptor (18) and the plant's
   privileged state (91 channels: the observation, each reactor's lot mass and
   mean titer, the clock): training-only inputs, the same for both arms, so
@@ -453,7 +453,7 @@ with these plant-specific settings:
   `saferl`**. If `saferl`'s best check is never feasible, training says so.
 - `GATE_FAULT_KINDS = (leak, feed_gain, downstream_rate)`: the faults that
   move an online measurement.
-- The privileged fault flag (the gate's target, the anchor's switch) is on
+- The privileged fault flag (the gate's target) is on
   while a fault holds the plant off its task's values: a step latches it, a
   spike or a recurrent fault's off-window clears it, so the gate learns to
   close again when the plant recovers.
@@ -487,7 +487,7 @@ with these plant-specific settings:
   and the undisturbed in-distribution draws are `meta`'s own training
   distribution. `saferl` never trains on a fault, so a grid comparison would
   test `meta` on its homework and is not run. The component ablation still
-  runs the grid (`evaluate.ablation_scenarios`), where every variant trained
+  runs the grid (`scenarios.ablation_scenarios`), where every variant trained
   on it. The held-out panel and the latent gate use step faults.
 - **Tiers.** `eval_summary.json` (`tiers`), the console and
   `compare_tiers.png` report ADAPT per tier: the pooled burden cut and
@@ -617,7 +617,7 @@ by the study's own code, over several seeds.
 | `lagrangian` | `lagrangian=False` | none: the static shaping stays |
 | `mask` | `action_mask=False` | none, but the plant has no interlock, so unmasked flows reach the shield and the plant |
 | `apn` | `apn=False` | L3, the safety gradient, the mapping penalty and the KineticNet refresh |
-| `warmstart` | `warm_start=None` (from scratch) | the anchor, L2-SP decay, actor warm-up, gate and no-regression selection |
+| `warmstart` | `warm_start=None` (from scratch) | L2-SP decay, actor warm-up, the gate and the fallback to `saferl` |
 
 The gate has no switch of its own: it is on exactly when `z` and `warmstart`
 both are. `--design factorial --components z multitask` splits `ADAPT` into
@@ -639,31 +639,37 @@ Leave-one-out over three seeds is 21 meta-sized runs plus three `saferl` runs.
 
 ## Files
 
-Everything lives in the `metarl` package; the two large classes are split
-into mixins, one module per concern.
+Everything lives in the `metarl` package; the environment and the agent are
+split into mixins, one module per concern.
 
 | module | role |
 |---|---|
 | `metarl/env/kinetics.py` / `disturbances.py` / `plant.py` / `safe.py` | Fermentation-PPO's environment, ported with only the imports changed: kinetics and RK4, the eleven fault kinds and evaluation scenarios, the plant, Safe PPO's `FermentationEnv` |
 | `metarl/env/config.py` | Fermentation-PPO's constants, then the observation offsets and the task distribution |
-| `metarl/env/adapter.py` | `PlantFermentationEnv`: the environment behind the agent's interface (flat views, tasks, fault tracking, privileged state, per-reactor ledger) |
+| `metarl/env/adapter.py` | `PlantFermentationEnv`: the environment behind the agent's interface (flat views, tasks, privileged state, per-reactor ledger) |
+| `metarl/env/fault_tracking.py` / `mismatch.py` / `pomdp.py` | which faults acted, with the training labels, alarms and probes; off-model rate laws and actuators; the sensor model of `PLANT_POMDP=1` |
 | `metarl/env/layout.py` / `faults.py` | observation and action indices and the stage mask; fault kind codes, aliases and presets |
-| `metarl/agent/pearl.py` | `PEARLAgent`: the PEARL/SAC agent and its rollout copies |
+| `metarl/agent/pearl.py` | `PEARLAgent`: the PEARL/SAC agent's settings, networks and optimizers |
 | `metarl/agent/acting.py` / `shield.py` / `learning.py` / `checkpoint.py` | its mixins: posterior and action selection (adaptation gate), the APN (projection, L3, KineticNet refresh, the actor's safety terms), the update, save / load / warm start |
-| `metarl/agent/networks.py` / `replay.py` / `common.py` | token actor and critics, GRU encoder, gate; per-task replay; devices and utilities |
+| `metarl/agent/windows.py` / `rollout_sync.py` / `observer.py` | the update's sample (causal windows, z, history features); CPU acting copies and worker payloads; the APN's nominal state estimate in POMDP mode |
+| `metarl/agent/history.py` / `trunk.py` / `actor.py` / `critic.py` / `inference.py` | per-reactor GRU and attention; the shared FiLM trunk; the policy; the twin critics; the context encoder, aux heads and gate detector |
+| `metarl/agent/replay.py` / `common.py` | per-task replay; devices and utilities |
 | `metarl/apn/` | Safe PPO's multi-head APN, ported: `constants`, `kinetic` (KineticNet), `apn` (heads, projection, safety loss), `adaptation` (L3), `plant_sim`, `data` / `train` / `refiner` / `validate` / `validation_plots` |
-| `metarl/training/config.py` | every setting of the study (`NET_*`, `SELECT_*`, fault ranges, scenarios, output paths) |
+| `metarl/training/config.py` / `fault_config.py` | the study's settings (`NET_*`, `SELECT_*`, output paths); its faults: training ranges and evaluation scenarios |
 | `metarl/training/cli.py` | the modes behind `python -m metarl` |
-| `metarl/training/arms.py` / `train.py` / `heldout.py` / `early_stopping.py` | arms and their agents, training, held-out checks and checkpoint selection, early stopping |
+| `metarl/training/arms.py` / `train.py` / `warm_start.py` | arms and their agents; the training loop; starting from another arm's checkpoint |
+| `metarl/training/collect.py` / `es.py` | training episodes and each iteration's updates; evolution strategies on the FiLM weights |
+| `metarl/training/heldout.py` / `selection.py` / `early_stopping.py` | held-out scores; checkpoint selection; early stopping |
 | `metarl/training/tasks.py` / `rollouts.py` / `workers.py` | task pools and fault schedules; training and deterministic (branched) episodes; the worker processes that run them |
-| `metarl/training/evaluate.py` / `z_informativeness.py` | evaluation and the latent gate |
-| `metarl/training/metrics.py` / `plots.py` / `logs.py` | statistics, figures, JSON logs |
-| `metarl/ablation.py` / `ablation_plots.py` | ablation study of the meta arm's components (`python -m metarl.ablation`); its figures |
-| `tests/smoke_test.py` | fast CPU check of every code path and the design properties |
+| `metarl/training/evaluate.py` / `scenarios.py` / `eval_rows.py` / `eval_stats.py` / `eval_report.py` | the evaluation; its task pools and scenarios; episodes and per-scenario metrics; paired verdicts and corrected tests; the printed report |
+| `metarl/training/z_informativeness.py` / `trajectories.py` | the latent gate; schedule and control charts |
+| `metarl/training/metrics.py` / `plots.py` / `logs.py` / `train_report.py` | statistics, figures, JSON logs, what training prints |
+| `metarl/ablation.py` / `ablation_configs.py` / `ablation_run.py` / `ablation_summary.py` / `ablation_plots.py` | ablation study of the meta arm's components (`python -m metarl.ablation`): scheduling, variants, one run, table, figures |
+| `tests/smoke_test.py` / `checks_*.py` | fast CPU check of every code path and the design properties, one process per area |
 
 ## How to run
 
-Run from this folder (the repository root). First the smoke test (~40 s; it
+Run from this folder (the repository root). First the smoke test (~1 min; it
 prints `ALL SMOKE CHECKS PASSED`, and checks parity with
 `../Fermentation-PPO` when that checkout is there):
 

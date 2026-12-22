@@ -4,8 +4,6 @@
 import json
 import os
 
-# ─── Third-Party ──────────────────────────────────────────────────────────────
-
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.training.config import (SEED, EVAL_EPISODES, EVAL_SHARED_SHIELD,
                                     LOG_DIR)

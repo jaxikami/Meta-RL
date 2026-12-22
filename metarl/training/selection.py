@@ -8,12 +8,6 @@ from dataclasses import dataclass
 # ─── Third-Party ──────────────────────────────────────────────────────────────
 import numpy as np
 
-try:
-    import tqdm
-    _trange = tqdm.trange
-except ImportError:                                    # pragma: no cover
-    _trange = range
-
 # ─── Local ────────────────────────────────────────────────────────────────────
 from metarl.env.faults import DISTURBANCE_INDEX_MAP
 from metarl.training.config import (HELDOUT_Z_MODE, POLICY_DIR,
